@@ -431,7 +431,15 @@ export function oauthRouter() {
       }
       const hash = await bcrypt.hash(password, 12);
       const created = await users.create({ username, email, password_hash: hash });
-      await flows.markAuthenticated(sessionId, transactionId, created._id!);
+      
+      // Check flow state before marking authenticated
+      const flow = await flows.requireForHeaders(sessionId, transactionId);
+      if (flow.status === 'completed') {
+        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Flow นี้ถูกใช้ไปแล้ว กรุณาเริ่มใหม่</div>'));
+      }
+      if (!flow.authenticated) {
+        await flows.markAuthenticated(sessionId, transactionId, created._id!);
+      }
       // proceed to code issue below
     }
 
@@ -447,7 +455,15 @@ export function oauthRouter() {
       if (!ok) {
         return res.status(401).send(htmlPage('ล็อกอินล้มเหลว', '<div class="error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</div>'));
       }
-      await flows.markAuthenticated(sessionId, transactionId, user._id!);
+      
+      // Check flow state before marking authenticated
+      const flow = await flows.requireForHeaders(sessionId, transactionId);
+      if (flow.status === 'completed') {
+        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Flow นี้ถูกใช้ไปแล้ว กรุณาเริ่มใหม่</div>'));
+      }
+      if (!flow.authenticated) {
+        await flows.markAuthenticated(sessionId, transactionId, user._id!);
+      }
     }
 
     // Now issue code (same logic as GET after authenticated)
@@ -511,7 +527,12 @@ export function oauthRouter() {
     if (!x_session_id || !x_transaction_id) {
       return res.status(400).json({ error: 'invalid_request', error_description: 'missing correlation' });
     }
-    await flows.requireForHeaders(x_session_id, x_transaction_id);
+    const flow = await flows.requireForHeaders(x_session_id, x_transaction_id);
+    
+    // Check if flow already completed
+    if (flow.status === 'completed') {
+      return res.status(400).json({ error: 'invalid_request', error_description: 'flow already completed' });
+    }
 
     if (action === 'register') {
       if (!username || !email || !password || !password_confirm) {
@@ -524,27 +545,31 @@ export function oauthRouter() {
       if (existing) return res.status(400).json({ error: 'invalid_request' });
       const hash = await bcrypt.hash(password, 12);
       const created = await users.create({ username, email, password_hash: hash });
-      await flows.markAuthenticated(x_session_id, x_transaction_id, created._id!);
+      if (!flow.authenticated) {
+        await flows.markAuthenticated(x_session_id, x_transaction_id, created._id!);
+      }
     } else if (action === 'login') {
       if (!username || !password) return res.status(400).json({ error: 'invalid_request' });
       const user = await users.findByUsername(username);
       if (!user) return res.status(401).json({ error: 'access_denied' });
       const ok = await bcrypt.compare(password, user.password_hash);
       if (!ok) return res.status(401).json({ error: 'access_denied' });
-      await flows.markAuthenticated(x_session_id, x_transaction_id, user._id!);
+      if (!flow.authenticated) {
+        await flows.markAuthenticated(x_session_id, x_transaction_id, user._id!);
+      }
     } else {
       return res.status(400).json({ error: 'invalid_request' });
     }
 
-    // issue code
+    // issue code - reuse flow variable from earlier
     const scope = (scopeStr || '').split(' ').filter(Boolean);
     const codes = new CodeRepo(db);
     const code = base64urlRandom(32);
-    const flow = await flows.requireForHeaders(x_session_id, x_transaction_id);
+    const updatedFlow = await flows.requireForHeaders(x_session_id, x_transaction_id);
     const authCode = await codes.create({
       code,
       client_id,
-      user_id: flow.user_id!,
+      user_id: updatedFlow.user_id!,
       redirect_uri,
       scope,
       code_challenge: code_challenge || undefined,

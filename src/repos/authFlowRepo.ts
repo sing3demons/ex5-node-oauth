@@ -63,24 +63,24 @@ export class AuthFlowRepo {
 
   async markAuthenticated(sessionId: string, transactionId: string, userId: ObjectId) {
     const now = new Date();
-    const ret = await this.col().findOneAndUpdate(
+    const value = await this.col().findOneAndUpdate(
       { session_id: sessionId, transaction_id: transactionId, status: { $in: ['pending', 'authenticated'] } },
       { $set: { authenticated: true, user_id: userId, status: 'authenticated', last_updated_at: now } },
       { returnDocument: 'after' }
     );
-    const value = (ret as unknown as { value: AuthFlow | null }).value;
+    // const value = (ret as unknown as { value: AuthFlow | null }).value;
     if (!value) throw new Error('invalid_flow_state');
     return value;
   }
 
   async completeWithCode(sessionId: string, transactionId: string) {
     const now = new Date();
-    const ret = await this.col().findOneAndUpdate(
+    const value = await this.col().findOneAndUpdate(
       { session_id: sessionId, transaction_id: transactionId, status: 'authenticated' },
       { $set: { status: 'completed', last_updated_at: now } },
       { returnDocument: 'after' }
     );
-    const value = (ret as unknown as { value: AuthFlow | null }).value;
+    // const value = (ret as unknown as { value: AuthFlow | null }).value;
     if (!value) throw new Error('invalid_flow_state');
     return value;
   }

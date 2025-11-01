@@ -13,8 +13,11 @@ async function main() {
   const app = express();
   app.use(helmet());
   app.use(cors({ origin: (origin, cb) => {
-    if (!origin) return cb(null, true);
+    // Allow requests with no origin (e.g., curl, same-origin) and literal 'null' origin (e.g., file://)
+    if (!origin || origin === 'null') return cb(null, true);
+
     if (config.cors.allowedOrigins.includes(origin)) return cb(null, true);
+    console.warn(`CORS origin denied: ${origin}`);
     cb(new Error('Not allowed by CORS'));
   }}));
   app.use(express.json());
