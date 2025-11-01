@@ -1,0 +1,90 @@
+BASE_URL=http://localhost:3000
+CLIENT_ID=app-web
+CLIENT_SECRET=secret123
+REDIRECT_URI="http://localhost:5173/callback"
+SCOPE="openid offline_access profile email"
+
+SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
+TX_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
+STATE=$(openssl rand -hex 8)
+
+### ====================
+### Health & Discovery
+### ====================
+
+### Health Check
+GET {{BASE_URL}}/healthz
+
+### OIDC Discovery
+GET {{BASE_URL}}/.well-known/openid-configuration
+
+### JWKS
+GET {{BASE_URL}}/.well-known/jwks.json
+
+### ====================
+### HTML Mode Test (html-client)
+### ====================
+### Open in browser:
+### http://localhost:3000/oauth/authorize?response_type=code&client_id=html-client&redirect_uri=http://localhost:5173/callback&scope=openid%20profile&state=xyz123&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+###
+### Flow: username → login/register form → code redirect
+
+### ====================
+### Redirect Mode Test (demo-client)
+### ====================
+### Open in browser:
+### http://localhost:3000/oauth/authorize?response_type=code&client_id=demo-client&redirect_uri=http://localhost:5173/callback&scope=openid%20profile&state=xyz123&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+###
+### Will redirect to: http://localhost:5174/login?continue=...&x_session_id=...&x_transaction_id=...
+### Open test-external-login.html and it will POST to /oauth/authorize/continue
+
+### ====================
+### API Mode Test (app-web)
+### ====================
+
+### Step 1: Register
+POST {{BASE_URL}}/api/auth/register
+Content-Type: application/json
+X-Session-Id: {{SESSION_ID}}
+X-Transaction-Id: {{TX_ID}}
+
+{
+  "username": "testuser",
+  "email": "test@example.com",
+  "password": "password123"
+}
+
+### Step 2: Authorize
+GET {{BASE_URL}}/oauth/authorize?response_type=code&client_id={{CLIENT_ID}}&redirect_uri={{REDIRECT_URI}}&scope={{SCOPE}}&state={{STATE}}&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+X-Session-Id: {{SESSION_ID}}
+X-Transaction-Id: {{TX_ID}}
+
+### Step 3: Exchange code for tokens (extract code from redirect above)
+POST {{BASE_URL}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=authorization_code
+&code=PASTE_CODE_HERE
+&redirect_uri={{REDIRECT_URI}}
+&client_id={{CLIENT_ID}}
+&client_secret={{CLIENT_SECRET}}
+&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+
+### Step 4: Refresh token
+POST {{BASE_URL}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=refresh_token
+&refresh_token=PASTE_REFRESH_TOKEN_HERE
+&client_id={{CLIENT_ID}}
+&client_secret={{CLIENT_SECRET}}
+
+### Token Exchange (minimal)
+POST {{BASE_URL}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&subject_token=PASTE_ACCESS_TOKEN_HERE
+&subject_token_type=urn:ietf:params:oauth:token-type:access_token
+&client_id={{CLIENT_ID}}
+&client_secret={{CLIENT_SECRET}}

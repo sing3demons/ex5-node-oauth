@@ -8,7 +8,9 @@ import { MongoClient } from 'mongodb';
 //   --client-secret my-secret \
 //   --redirect-uris "http://localhost:5173/callback" \
 //   --type confidential \
-//   --require-pkce true
+//   --require-pkce true \
+//   --auth-method html
+//   --external-login-url "http://localhost:5174/login"
 
 function getArg(name: string, fallback?: string) {
   const idx = process.argv.indexOf(`--${name}`);
@@ -23,6 +25,8 @@ async function main() {
   const redirectUris = (getArg('redirect-uris') || '').split(',').map(s => s.trim()).filter(Boolean);
   const type = (getArg('type', 'confidential') as 'confidential'|'public');
   const requirePkce = (getArg('require-pkce', 'true') === 'true');
+  const authMethod = (getArg('auth-method', 'api') as 'html'|'api'|'redirect');
+  const externalLoginUrl = getArg('external-login-url');
 
   if (!clientId || !clientSecret || redirectUris.length === 0) {
     console.error('Missing required args. See file header for usage.');
@@ -48,6 +52,8 @@ async function main() {
         default_scopes: ['openid'],
         require_pkce: requirePkce,
         require_consent: false,
+        auth_method: authMethod,
+        external_login_url: externalLoginUrl,
         status: 'active'
       }
     },

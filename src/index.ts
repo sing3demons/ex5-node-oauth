@@ -18,6 +18,8 @@ async function main() {
     cb(new Error('Not allowed by CORS'));
   }}));
   app.use(express.json());
+  // Parse HTML form posts
+  app.use(express.urlencoded({ extended: false }));
 
   // Health
   app.get('/healthz', (_req, res) => res.json({ ok: true }));

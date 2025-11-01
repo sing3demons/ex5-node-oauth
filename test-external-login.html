@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>External Login Page (Test)</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .container {
+      background: white;
+      border-radius: 16px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+      padding: 48px 40px;
+      width: 100%;
+      max-width: 440px;
+    }
+    h1 {
+      font-size: 28px;
+      font-weight: 600;
+      color: #1a202c;
+      margin-bottom: 8px;
+      text-align: center;
+    }
+    p {
+      color: #718096;
+      font-size: 15px;
+      text-align: center;
+      margin-bottom: 32px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 24px;
+      border-bottom: 2px solid #e2e8f0;
+    }
+    .tab {
+      flex: 1;
+      padding: 12px;
+      background: none;
+      border: none;
+      border-bottom: 3px solid transparent;
+      cursor: pointer;
+      font-size: 15px;
+      font-weight: 500;
+      color: #718096;
+      transition: all 0.2s;
+    }
+    .tab.active {
+      color: #667eea;
+      border-bottom-color: #667eea;
+    }
+    .form-section {
+      display: none;
+    }
+    .form-section.active {
+      display: block;
+    }
+    label {
+      display: block;
+      font-size: 14px;
+      font-weight: 500;
+      color: #4a5568;
+      margin-bottom: 8px;
+      margin-top: 20px;
+    }
+    input[type="text"],
+    input[type="email"],
+    input[type="password"] {
+      width: 100%;
+      padding: 12px 16px;
+      font-size: 15px;
+      border: 2px solid #e2e8f0;
+      border-radius: 8px;
+      transition: all 0.2s;
+      font-family: inherit;
+    }
+    input:focus {
+      outline: none;
+      border-color: #667eea;
+      box-shadow: 0 0 0 3px rgba(102,126,234,0.1);
+    }
+    button[type="submit"] {
+      width: 100%;
+      padding: 14px 24px;
+      margin-top: 32px;
+      font-size: 16px;
+      font-weight: 600;
+      color: white;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+      font-family: inherit;
+    }
+    button[type="submit"]:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 25px rgba(102,126,234,0.4);
+    }
+    button[type="submit"]:active {
+      transform: translateY(0);
+    }
+    .info {
+      background: #e6fffa;
+      color: #234e52;
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 24px;
+      line-height: 1.5;
+    }
+    .info code {
+      background: #b2f5ea;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: 'Monaco', 'Courier New', monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>External Login (Test)</h1>
+    <p>หน้านี้เป็นตัวอย่างสำหรับ redirect mode</p>
+    
+    <div class="info">
+      <strong>Info:</strong> URL parameters จะถูกส่งต่อไปยัง <code>/oauth/authorize/continue</code> อัตโนมัติ
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="showTab('login')">Login</button>
+      <button class="tab" onclick="showTab('register')">Register</button>
+    </div>
+
+    <!-- Login Form -->
+    <form id="login-form" class="form-section active" method="post">
+      <input type="hidden" name="action" value="login">
+      <label>ชื่อผู้ใช้</label>
+      <input type="text" name="username" autocomplete="username" required autofocus>
+      <label>รหัสผ่าน</label>
+      <input type="password" name="password" autocomplete="current-password" required>
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+
+    <!-- Register Form -->
+    <form id="register-form" class="form-section" method="post">
+      <input type="hidden" name="action" value="register">
+      <label>ชื่อผู้ใช้</label>
+      <input type="text" name="username" autocomplete="username" required>
+      <label>อีเมล</label>
+      <input type="email" name="email" autocomplete="email" required>
+      <label>รหัสผ่าน</label>
+      <input type="password" name="password" autocomplete="new-password" required>
+      <label>ยืนยันรหัสผ่าน</label>
+      <input type="password" name="password_confirm" autocomplete="new-password" required>
+      <button type="submit">สมัครสมาชิก</button>
+    </form>
+  </div>
+
+  <script>
+    // Parse URL params from authorize redirect
+    const params = new URLSearchParams(window.location.search);
+    const continueUrl = params.get('continue');
+    const responseType = params.get('response_type');
+    const clientId = params.get('client_id');
+    const redirectUri = params.get('redirect_uri');
+    const scope = params.get('scope');
+    const state = params.get('state');
+    const codeChallenge = params.get('code_challenge');
+    const codeChallengeMethod = params.get('code_challenge_method');
+    const nonce = params.get('nonce');
+    const sessionId = params.get('x_session_id');
+    const transactionId = params.get('x_transaction_id');
+
+    function showTab(tab) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.form-section').forEach(f => f.classList.remove('active'));
+      event.target.classList.add('active');
+      document.getElementById(tab + '-form').classList.add('active');
+    }
+
+    // Add hidden fields to both forms
+    function addHiddenFields(form) {
+      const fields = {
+        response_type: responseType,
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        scope: scope,
+        state: state,
+        code_challenge: codeChallenge,
+        code_challenge_method: codeChallengeMethod,
+        nonce: nonce,
+        x_session_id: sessionId,
+        x_transaction_id: transactionId
+      };
+
+      Object.entries(fields).forEach(([name, value]) => {
+        if (value) {
+          const input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = name;
+          input.value = value;
+          form.appendChild(input);
+        }
+      });
+    }
+
+    // Set form action to continue URL and add hidden fields
+    const loginForm = document.getElementById('login-form');
+    const registerForm = document.getElementById('register-form');
+    
+    if (continueUrl) {
+      loginForm.action = continueUrl;
+      registerForm.action = continueUrl;
+      addHiddenFields(loginForm);
+      addHiddenFields(registerForm);
+    } else {
+      document.querySelector('.container').innerHTML = '<h1>Error</h1><p>Missing continue URL parameter</p>';
+    }
+  </script>
+</body>
+</html>

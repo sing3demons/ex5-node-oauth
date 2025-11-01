@@ -13,3 +13,8 @@ export function base64urlRandom(bytes = 32): string {
   crypto.getRandomValues(arr);
   return Buffer.from(arr).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+
+export function uuidv4(): string {
+  // Node 18+ provides crypto.randomUUID()
+  return crypto.randomUUID();
+}

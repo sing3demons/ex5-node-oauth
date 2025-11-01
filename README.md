@@ -46,6 +46,8 @@ npm run dev
 
 4) Seed a client (confidential with PKCE)
 
+**Option A: API-only mode** (JSON responses, requires correlation headers)
+
 ```sh
 npm run seed:client -- \
   --mongo "mongodb://localhost:27017/ex5_node_oauth" \
@@ -53,7 +55,35 @@ npm run seed:client -- \
   --client-secret secret123 \
   --redirect-uris "http://localhost:5173/callback" \
   --type confidential \
-  --require-pkce true
+  --require-pkce true \
+  --auth-method api
+```
+
+**Option B: Inline HTML mode** (username-first flow: username → login/register form)
+
+```sh
+npm run seed:client -- \
+  --mongo "mongodb://localhost:27017/ex5_node_oauth" \
+  --client-id html-client \
+  --client-secret html-secret \
+  --redirect-uris "http://localhost:5173/callback" \
+  --type confidential \
+  --require-pkce true \
+  --auth-method html
+```
+
+**Option C: External redirect mode** (redirect to external login page)
+
+```sh
+npm run seed:client -- \
+  --mongo "mongodb://localhost:27017/ex5_node_oauth" \
+  --client-id demo-client \
+  --client-secret demo-secret \
+  --redirect-uris "http://localhost:5173/callback" \
+  --type confidential \
+  --require-pkce true \
+  --auth-method redirect \
+  --external-login-url "http://localhost:5174/login"
 ```
 
 ## Endpoints
@@ -61,11 +91,55 @@ npm run seed:client -- \
 - Health: `GET /healthz`
 - OIDC Discovery: `GET /.well-known/openid-configuration`
 - JWKS: `GET /.well-known/jwks.json`
-- Authorize: `GET /oauth/authorize` (requires `X-Session-Id` and `X-Transaction-Id` headers)
+- Authorize: `GET /oauth/authorize` (behavior depends on client `auth_method`)
 - Token: `POST /oauth/token` (authorization_code, refresh_token, token-exchange)
-- Auth: `POST /api/auth/register`, `POST /api/auth/login` (requires correlation headers)
+- Auth: `POST /api/auth/register`, `POST /api/auth/login` (API mode only; requires correlation headers)
+- Continue (external redirect): `POST /oauth/authorize/continue` (for redirect mode)
 
-## Correlation headers
+## Client Authentication Methods
+
+The server supports three `auth_method` modes per client:
+
+### 1. **API mode** (`auth_method=api`)
+
+**Flow:**
+- Client app manages its own UI
+- User logs in via `POST /api/auth/login` with correlation headers (`X-Session-Id`, `X-Transaction-Id`)
+- Then calls `GET /oauth/authorize` with same correlation headers to get authorization code
+- Exchange code for tokens at `POST /oauth/token`
+
+**Requirements:**
+- Correlation headers must be valid UUID v4 and consistent across all requests
+- Authorization fails if user not authenticated
+
+### 2. **Inline HTML mode** (`auth_method=html`)
+
+**Flow:**
+- User visits `GET /oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=...&state=...&code_challenge=...`
+- Server renders a **username-first form** inline:
+  - Step 1: Enter username
+  - Step 2a: If username exists → show login form (password only)
+  - Step 2b: If username doesn't exist → show register form (email + password + confirm)
+- After successful login/register, server issues code and redirects to `redirect_uri?code=...&state=...`
+
+**No correlation headers needed** — the server generates and carries them in hidden form fields.
+
+### 3. **External redirect mode** (`auth_method=redirect`)
+
+**Flow:**
+- User visits `GET /oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=...&state=...&code_challenge=...`
+- Server generates correlation IDs and **302 redirects** to `client.external_login_url` with:
+  - `continue`: callback URL to `POST /oauth/authorize/continue`
+  - All original authorize params (response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method, nonce)
+  - Correlation IDs (x_session_id, x_transaction_id)
+- External login page collects credentials and **POSTs** to the `continue` URL with:
+  - `action=login` (username, password) or `action=register` (username, email, password, password_confirm)
+  - All received parameters (correlation + authorize params)
+- Server authenticates, issues code, and redirects to original `redirect_uri?code=...&state=...`
+
+**Test page provided:** `test-external-login.html` (open in browser on port 5174 for testing)
+
+## Correlation headers (API mode only)
 
 - Provide valid UUID v4 headers consistently across authorize → login/register → authorize(retry):
   - `X-Session-Id: <uuid-v4>`
