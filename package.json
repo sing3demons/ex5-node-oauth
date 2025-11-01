@@ -9,7 +9,10 @@
     "build": "tsc -p .",
     "start": "node dist/index.js",
     "keys:generate": "tsx src/scripts/generate-keys.ts",
-    "seed:client": "tsx src/scripts/seed-client.ts"
+    "seed:client": "tsx src/scripts/seed-client.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:cov": "vitest run --coverage"
   },
   "license": "MIT",
   "dependencies": {
@@ -27,7 +30,16 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/node": "^20.12.12",
+    "@vitest/coverage-v8": "^2.1.4",
     "tsx": "^4.17.0",
-    "typescript": "^5.6.3"
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  },
+  "vitest": {
+    "coverage": {
+      "provider": "v8",
+      "reports": ["text", "lcov"],
+      "exclude": ["**/tests/**", "**/dist/**"]
+    }
   }
 }
