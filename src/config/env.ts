@@ -30,7 +30,19 @@ const envSchema = z.object({
   ALLOWED_ORIGINS: z
     .string()
     .transform((v) => v.split(',').map((s) => s.trim()))
-    .default('http://localhost:3000')
+    .default('http://localhost:3000'),
+
+  // Token Exchange policy flags
+  TOKEN_EXCHANGE_REQUIRE_SUBJECT_JWE: z
+    .string()
+    .transform((v) => v === 'true')
+    .or(z.boolean())
+    .default(false as unknown as string) as unknown as z.ZodBoolean,
+  TOKEN_EXCHANGE_ISSUE_JWE_ACCESS: z
+    .string()
+    .transform((v) => v === 'true')
+    .or(z.boolean())
+    .default(false as unknown as string) as unknown as z.ZodBoolean
 });
 
 export const env = envSchema.parse(process.env);
@@ -51,7 +63,11 @@ export const config = {
   oidc: {
     issuer: env.ISSUER,
     requirePkce: env.REQUIRE_PKCE,
-    supportedScopes: ['openid', 'profile', 'email', 'offline_access']
+    supportedScopes: ['openid', 'profile', 'email', 'offline_access'],
+    tokenExchange: {
+      requireSubjectJwe: env.TOKEN_EXCHANGE_REQUIRE_SUBJECT_JWE,
+      issueJweAccessToken: env.TOKEN_EXCHANGE_ISSUE_JWE_ACCESS
+    }
   },
   tokens: {
     access: env.ACCESS_TOKEN_EXPIRY,

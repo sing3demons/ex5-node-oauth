@@ -6,7 +6,7 @@ import { CodeRepo } from '../repos/codeRepo.js';
 import { UsersRepo } from '../repos/usersRepo.js';
 import { base64urlRandom, nowPlusSeconds, uuidv4 } from '../utils/ids.js';
 import { config } from '../config/env.js';
-import { signJwt } from '../utils/jwt.js';
+import { signJwt, verifyJwt, decryptJwe, encryptJwe } from '../utils/jwt.js';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { RefreshTokenRepo } from '../repos/refreshTokenRepo.js';
@@ -823,19 +823,112 @@ export function oauthRouter() {
         }
 
         if (grant_type === 'urn:ietf:params:oauth:grant-type:token-exchange') {
-            // Minimal token exchange: accept a subject_token (JWT), and issue a new access token for same subject and audience=client_id
+            // Token exchange: รองรับทั้ง JWT (JWS) และ JWE
             const subject_token = req.body.subject_token as string | undefined;
             const subject_token_type = req.body.subject_token_type as string | undefined;
-            if (!subject_token || !subject_token_type) return res.status(400).json({ error: 'invalid_request' });
-            if (subject_token_type !== 'urn:ietf:params:oauth:token-type:access_token') return res.status(400).json({ error: 'invalid_request' });
-            // Verify subject token
+            // Optional per-request override: request the issued access_token to be encrypted as JWE for this exchange
+            // is_encrypted_jwe=true | 1 | yes (case-insensitive) => issue JWE access_token
+            const is_encrypted_jwe = (req.body.is_encrypted_jwe as string | boolean | undefined);
+            const actor_token = req.body.actor_token as string | undefined;
+            const actor_token_type = req.body.actor_token_type as string | undefined;
+
+            if (!subject_token || !subject_token_type) {
+                return res.status(400).json({ error: 'invalid_request', error_description: 'subject_token and subject_token_type required' });
+            }
+            if (subject_token_type !== 'urn:ietf:params:oauth:token-type:access_token' && subject_token_type !== 'urn:ietf:params:oauth:token-type:jwt') {
+                return res.status(400).json({ error: 'invalid_request', error_description: 'unsupported subject_token_type' });
+            }
+
             try {
-                // We don't import verify here to keep consistent with RS256 signing policy; just re-sign a new token for this client
+                let payload: any;
+                
+                // ตรวจสอบว่าเป็น JWE หรือ JWS
+                // JWE มี 5 parts คั่นด้วย dots (header.encrypted_key.iv.ciphertext.tag)
+                // JWS มี 3 parts (header.payload.signature)
+                const parts = subject_token.split('.');
+
+                // Determine if subject_token must be JWE: only via env policy
+                const requireJwe = (config.oidc?.tokenExchange?.requireSubjectJwe ?? false);
+
+                // Policy: require subject token to be JWE if configured/flagged
+                if (requireJwe && parts.length !== 5) {
+                    return res.status(400).json({ error: 'invalid_request', error_description: 'subject_token must be JWE (encrypted)' });
+                }
+                
+                if (parts.length === 5) {
+                    // JWE: ต้อง decrypt ก่อน
+                    payload = await decryptJwe(subject_token);
+                } else if (parts.length === 3) {
+                    // JWS: verify signature
+                    payload = await verifyJwt(subject_token);
+                } else {
+                    return res.status(400).json({ error: 'invalid_grant', error_description: 'invalid token format' });
+                }
+
+                // Validate payload
+                if (!payload.sub) {
+                    return res.status(400).json({ error: 'invalid_grant', error_description: 'subject_token missing sub claim' });
+                }
+
+                // Optional: verify actor_token if provided
+                let actorSub: string | undefined;
+                if (actor_token && actor_token_type) {
+                    const actorParts = actor_token.split('.');
+                    let actorPayload: any;
+                    if (actorParts.length === 5) {
+                        actorPayload = await decryptJwe(actor_token);
+                    } else if (actorParts.length === 3) {
+                        actorPayload = await verifyJwt(actor_token);
+                    } else {
+                        return res.status(400).json({ error: 'invalid_grant', error_description: 'invalid actor_token format' });
+                    }
+                    actorSub = actorPayload.sub;
+                }
+
+                // Issue new access token with original subject
                 const nowSec = Math.floor(Date.now() / 1000);
-                const access_token = await signJwt({ aud: client_id, iat: nowSec }, config.tokens.access);
-                return res.json({ access_token, issued_token_type: 'urn:ietf:params:oauth:token-type:access_token', token_type: 'Bearer', expires_in: config.tokens.access });
-            } catch (e) {
-                return res.status(400).json({ error: 'invalid_grant' });
+                const newPayload: any = {
+                    sub: payload.sub,
+                    aud: client_id,
+                    iat: nowSec
+                };
+
+                // Include original scope if present
+                if (payload.scope) {
+                    newPayload.scope = payload.scope;
+                }
+
+                // Include actor information if provided
+                if (actorSub) {
+                    newPayload.act = { sub: actorSub };
+                }
+
+                // Decide issued access token format per policy (env) with per-request override
+                const requestIssueJwe = typeof is_encrypted_jwe === 'string'
+                    ? ['true', '1', 'yes'].includes(is_encrypted_jwe.toLowerCase())
+                    : Boolean(is_encrypted_jwe);
+                const issueAsJwe = (config.oidc?.tokenExchange?.issueJweAccessToken ?? false) || requestIssueJwe;
+
+                let access_token: string;
+                if (issueAsJwe) {
+                    access_token = await encryptJwe(newPayload);
+                } else {
+                    access_token = await signJwt(newPayload, config.tokens.access);
+                }
+
+                return res.json({
+                    access_token,
+                    issued_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+                    token_type: 'Bearer',
+                    expires_in: config.tokens.access,
+                    scope: payload.scope || undefined
+                });
+            } catch (error: any) {
+                console.error('Token exchange error:', error);
+                return res.status(400).json({
+                    error: 'invalid_grant',
+                    error_description: error.message || 'token verification/decryption failed'
+                });
             }
         }
 
