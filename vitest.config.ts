@@ -1,6 +1,12 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    // Use pure JS bcrypt in test to avoid native build hassles
+    alias: {
+      bcrypt: 'bcryptjs'
+    }
+  },
   test: {
     globals: true,
     environment: 'node',

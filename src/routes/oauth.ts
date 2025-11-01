@@ -746,12 +746,23 @@ export function oauthRouter() {
             const row = await codes.findValid(code);
             if (!row) return res.status(400).json({ error: 'invalid_grant' });
             if (row.client_id !== client_id) return res.status(400).json({ error: 'invalid_grant' });
-            if (row.redirect_uri !== redirect_uri) return res.status(400).json({ error: 'invalid_grant' });
+            // Normalize redirect_uri comparison: treat null/undefined/"" as equivalent (API mode has no redirect_uri)
+            const norm = (v?: string | null) => (v && v.length > 0 ? v : undefined);
+            if (norm(row.redirect_uri as any) !== norm(redirect_uri)) return res.status(400).json({ error: 'invalid_grant' });
             // PKCE verify
             if (row.code_challenge) {
                 if (!code_verifier) return res.status(400).json({ error: 'invalid_grant', error_description: 'code_verifier required' });
-                const computed = row.code_challenge_method === 'S256' ? sha256Base64url(code_verifier) : code_verifier;
-                if (computed !== row.code_challenge) return res.status(400).json({ error: 'invalid_grant' });
+                const method = (row.code_challenge_method || 'S256').toString().toUpperCase();
+                const computed = method === 'S256' ? sha256Base64url(code_verifier) : code_verifier;
+                if (process.env.DEBUG_PKCE === '1' || process.env.DEBUG_PKCE === 'true') {
+                    console.debug('[PKCE]', {
+                        method,
+                        provided_challenge: row.code_challenge,
+                        computed_challenge: computed,
+                        verifier_len: code_verifier?.length
+                    });
+                }
+                if (computed !== row.code_challenge) return res.status(400).json({ error: 'invalid_grant', error_description: 'PKCE verification failed' });
             }
 
             await codes.markUsed(code);
@@ -887,7 +898,7 @@ export function oauthRouter() {
 
             try {
                 let payload: any;
-                
+
                 // ตรวจสอบว่าเป็น JWE หรือ JWS
                 // JWE มี 5 parts คั่นด้วย dots (header.encrypted_key.iv.ciphertext.tag)
                 // JWS มี 3 parts (header.payload.signature)
@@ -900,7 +911,7 @@ export function oauthRouter() {
                 if (requireJwe && parts.length !== 5) {
                     return res.status(400).json({ error: 'invalid_request', error_description: 'subject_token must be JWE (encrypted)' });
                 }
-                
+
                 if (parts.length === 5) {
                     // JWE: ต้อง decrypt ก่อน
                     payload = await decryptJwe(subject_token);

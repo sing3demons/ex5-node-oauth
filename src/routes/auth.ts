@@ -18,7 +18,7 @@ export function authRouter() {
     const users = new UsersRepo(db);
     const { sessionId, transactionId } = req.correlation!;
 
-  await flows.requireForHeaders(sessionId, transactionId);
+    await flows.requireForHeaders(sessionId, transactionId);
 
     const exists = (await users.findByUsername(username)) || (await users.findByEmail(email));
     if (exists) return res.status(409).json({ error: 'conflict', error_description: 'User exists' });
@@ -39,7 +39,7 @@ export function authRouter() {
     const users = new UsersRepo(db);
     const { sessionId, transactionId } = req.correlation!;
 
-  await flows.requireForHeaders(sessionId, transactionId);
+    await flows.requireForHeaders(sessionId, transactionId);
 
     const user = await users.findByUsername(username);
     if (!user) return res.status(401).json({ error: 'invalid_grant' });
