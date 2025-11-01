@@ -159,14 +159,22 @@ If authorize is called before login/register, the server responds with `401 { er
   - Authorize must include `code_challenge` and `code_challenge_method=S256|plain`
   - Token must include `code_verifier`
 
-## Response Mode (OIDC standard)
+## Response Mode (OIDC standard + extension)
 
-The server supports the following `response_mode` values per OIDC spec:
+The server supports the following `response_mode` values:
+
+**OIDC Standard:**
 - **`query`** (default): Authorization code returned in query string (`?code=...`)
 - **`fragment`**: Authorization code returned in URL fragment (`#code=...`)
 - **`form_post`**: Authorization code posted via auto-submitting HTML form
 
-Example: `GET /oauth/authorize?...&response_mode=form_post`
+**Non-standard extension (for internal/API clients only):**
+- **`json`**: Authorization code returned as JSON response `{ "code": "...", "state": "...", "redirect_uri": "..." }`
+  - ⚠️ Not included in OIDC discovery `response_modes_supported`
+  - Use only for controlled first-party API clients
+  - Standard OIDC clients will not recognize this mode
+
+Example: `GET /oauth/authorize?...&response_mode=json`
 
 ## Token Exchange (minimal)
 

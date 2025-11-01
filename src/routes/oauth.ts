@@ -13,15 +13,15 @@ import { RefreshTokenRepo } from '../repos/refreshTokenRepo.js';
 import { ObjectId } from 'mongodb';
 
 function sha256Base64url(input: string): string {
-  const hash = crypto.createHash('sha256').update(input).digest('base64');
-  return hash.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const hash = crypto.createHash('sha256').update(input).digest('base64');
+    return hash.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 function hashToken(input: string): string {
-  return crypto.createHash('sha256').update(input).digest('hex');
+    return crypto.createHash('sha256').update(input).digest('hex');
 }
 
 function htmlPage(title: string, body: string) {
-  return `<!doctype html>
+    return `<!doctype html>
 <html lang="th">
 <head>
   <meta charset="utf-8"/>
@@ -128,84 +128,93 @@ function htmlPage(title: string, body: string) {
 }
 
 export function oauthRouter() {
-  const r = Router();
+    const r = Router();
 
-  // Authorization endpoint
-  r.get('/oauth/authorize', async (req: Request, res: Response) => {
-    const db = getDb();
-    const flows = new AuthFlowRepo(db);
-    const clients = new ClientsRepo(db);
+    // Authorization endpoint
+    r.get('/oauth/authorize', async (req: Request, res: Response) => {
+        const db = getDb();
+        const flows = new AuthFlowRepo(db);
+        const clients = new ClientsRepo(db);
 
-    const {
-      response_type,
-      client_id,
-      redirect_uri,
-      scope: scopeStr,
-      state,
-      code_challenge,
-      code_challenge_method,
-      nonce,
-      response_mode,
-      x_session_id,
-      x_transaction_id
-    } = req.query as Record<string, string>;
+        const {
+            response_type,
+            client_id,
+            redirect_uri,
+            scope: scopeStr,
+            state,
+            code_challenge,
+            code_challenge_method,
+            nonce,
+            response_mode,
+            x_session_id,
+            x_transaction_id
+        } = req.query as Record<string, string>;
 
-    if (response_type !== 'code') {
-      return res.status(400).json({ error: 'unsupported_response_type' });
-    }
+        if (response_type !== 'code') {
+            return res.status(400).json({ error: 'unsupported_response_type' });
+        }
 
-    const client = await clients.findActiveById(client_id);
-    if (!client) return res.status(400).json({ error: 'invalid_client' });
+        const client = await clients.findActiveById(client_id);
+        if (!client) return res.status(400).json({ error: 'invalid_client' });
 
-    if (!client.redirect_uris.includes(redirect_uri)) {
-      return res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri not registered' });
-    }
+        // Determine client auth method once for this request
+        const authMethod = client.auth_method || 'api';
 
-    // Scope
-    const scope = (scopeStr || '').split(' ').filter(Boolean);
-    const unsupported = scope.filter(s => !config.oidc.supportedScopes.includes(s));
-    if (unsupported.length) return res.status(400).json({ error: 'invalid_scope' });
+        // Validate redirect_uri
+        // - โหมด api และ html: อนุญาตให้ไม่ส่ง redirect_uri ได้ (จะตอบเป็น JSON)
+        // - โหมด redirect: ต้องส่ง redirect_uri และต้องอยู่ในรายการที่ลงทะเบียน
+        if (!redirect_uri) {
+            if (authMethod === 'redirect') {
+                return res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri required for redirect auth_method' });
+            }
+        } else if (!client.redirect_uris.includes(redirect_uri)) {
+            return res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri not registered' });
+        }
 
-    // PKCE requirements
-    const requirePkce = config.oidc.requirePkce || client.require_pkce;
-    if (requirePkce && !code_challenge) {
-      return res.status(400).json({ error: 'invalid_request', error_description: 'PKCE code_challenge required' });
-    }
+        // Scope
+        const scope = (scopeStr || '').split(' ').filter(Boolean);
+        const unsupported = scope.filter(s => !config.oidc.supportedScopes.includes(s));
+        if (unsupported.length) return res.status(400).json({ error: 'invalid_scope' });
 
-    // Correlation: try headers first, then query params; else decide based on client auth_method
-    const headerSession = req.header('x-session-id');
-    const headerTxn = req.header('x-transaction-id');
-    const sessionId = headerSession || x_session_id;
-    const transactionId = headerTxn || x_transaction_id;
+        // PKCE requirements
+        const requirePkce = config.oidc.requirePkce || client.require_pkce;
+        if (requirePkce && !code_challenge) {
+            return res.status(400).json({ error: 'invalid_request', error_description: 'PKCE code_challenge required' });
+        }
 
-    if (!sessionId || !transactionId) {
-      // Check client auth_method to decide response type
-      const authMethod = client.auth_method || 'api'; // default to api if not set
-      
-      if (authMethod === 'api') {
-        // API-only: require headers/query params
-        return res.status(400).json({ error: 'invalid_request', error_description: 'Missing correlation identifiers' });
-      }
-      
-      // HTML or redirect: bootstrap a new flow
-      const sid = uuidv4();
-      const tid = uuidv4();
-      await flows.upsertPending({
-        session_id: sid,
-        transaction_id: tid,
-        client_id,
-        redirect_uri,
-        scope,
-        code_challenge,
-        code_challenge_method: (code_challenge_method as any) ?? 'S256',
-        nonce,
-        user_id: undefined,
-        expires_at: nowPlusSeconds(config.tokens.session)
-      } as any);
-      
-      if (authMethod === 'html') {
-        // Step 1: ask for username first
-        const form = `
+        // Correlation: try headers first, then query params; else decide based on client auth_method
+        const headerSession = req.header('x-session-id');
+        const headerTxn = req.header('x-transaction-id');
+        const sessionId = headerSession || x_session_id;
+        const transactionId = headerTxn || x_transaction_id;
+
+        if (!sessionId || !transactionId) {
+            // Check client auth_method to decide response type
+
+            if (authMethod === 'api') {
+                // API-only: require headers/query params
+                return res.status(400).json({ error: 'invalid_request', error_description: 'Missing correlation identifiers' });
+            }
+
+            // HTML or redirect: bootstrap a new flow
+            const sid = uuidv4();
+            const tid = uuidv4();
+            await flows.upsertPending({
+                session_id: sid,
+                transaction_id: tid,
+                client_id,
+                redirect_uri,
+                scope,
+                code_challenge,
+                code_challenge_method: (code_challenge_method as any) ?? 'S256',
+                nonce,
+                user_id: undefined,
+                expires_at: nowPlusSeconds(config.tokens.session)
+            } as any);
+
+            if (authMethod === 'html') {
+                // Step 1: ask for username first
+                const form = `
           <h1>ระบุชื่อผู้ใช้</h1>
           <p>กรอกชื่อผู้ใช้เพื่อตรวจสอบว่ามีบัญชีอยู่แล้วหรือไม่</p>
           <form method="post" action="/oauth/authorize">
@@ -213,7 +222,7 @@ export function oauthRouter() {
             <input type="hidden" name="response_type" value="${response_type}">
             <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
-            <input type="hidden" name="redirect_uri" value="${redirect_uri}">
+            <input type="hidden" name="redirect_uri" value="${redirect_uri || ''}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
             <input type="hidden" name="state" value="${state || ''}">
             <input type="hidden" name="code_challenge" value="${code_challenge || ''}">
@@ -225,54 +234,53 @@ export function oauthRouter() {
             <input type="text" name="username" autocomplete="username" required autofocus>
             <button type="submit">ถัดไป</button>
           </form>`;
-        return res.send(htmlPage('ตรวจสอบผู้ใช้', form));
-      }
+                return res.send(htmlPage('ตรวจสอบผู้ใช้', form));
+            }
 
-      // authMethod === 'redirect': redirect to external login page
-      const externalUrl = client.external_login_url;
-      if (!externalUrl) {
-        return res.status(400).json({ error: 'invalid_request', error_description: 'external_login_url not configured for client' });
-      }
-      const continueUrl = `${config.oidc.issuer.replace(/\/+$/,'')}/oauth/authorize/continue`;
-      const url = new URL(externalUrl);
-      url.searchParams.set('continue', continueUrl);
-      url.searchParams.set('response_type', response_type);
-      url.searchParams.set('client_id', client_id);
-      url.searchParams.set('redirect_uri', redirect_uri);
-  if (scopeStr) url.searchParams.set('scope', scopeStr);
-  if (response_mode) url.searchParams.set('response_mode', response_mode);
-      if (state) url.searchParams.set('state', state);
-      if (code_challenge) url.searchParams.set('code_challenge', code_challenge);
-      if (code_challenge_method) url.searchParams.set('code_challenge_method', code_challenge_method);
-      if (nonce) url.searchParams.set('nonce', nonce);
-      url.searchParams.set('x_session_id', sid);
-      url.searchParams.set('x_transaction_id', tid);
-      return res.redirect(302, url.toString());
-    }
+            // authMethod === 'redirect': redirect to external login page
+            const externalUrl = client.external_login_url;
+            if (!externalUrl) {
+                return res.status(400).json({ error: 'invalid_request', error_description: 'external_login_url not configured for client' });
+            }
+            const continueUrl = `${config.oidc.issuer.replace(/\/+$/, '')}/oauth/authorize/continue`;
+            const url = new URL(externalUrl);
+            url.searchParams.set('continue', continueUrl);
+            url.searchParams.set('response_type', response_type);
+            url.searchParams.set('client_id', client_id);
+            url.searchParams.set('redirect_uri', redirect_uri);
+            if (scopeStr) url.searchParams.set('scope', scopeStr);
+            if (response_mode) url.searchParams.set('response_mode', response_mode);
+            if (state) url.searchParams.set('state', state);
+            if (code_challenge) url.searchParams.set('code_challenge', code_challenge);
+            if (code_challenge_method) url.searchParams.set('code_challenge_method', code_challenge_method);
+            if (nonce) url.searchParams.set('nonce', nonce);
+            url.searchParams.set('x_session_id', sid);
+            url.searchParams.set('x_transaction_id', tid);
+            return res.redirect(302, url.toString());
+        }
 
-    // Upsert pending flow (ephemeral)
-    await flows.upsertPending({
-      session_id: sessionId,
-      transaction_id: transactionId,
-      client_id,
-      redirect_uri,
-      scope,
-      code_challenge,
-      code_challenge_method: (code_challenge_method as any) ?? 'S256',
-      nonce,
-      user_id: undefined,
-      expires_at: nowPlusSeconds(config.tokens.session)
-    } as any);
+        // Upsert pending flow (ephemeral)
+        await flows.upsertPending({
+            session_id: sessionId,
+            transaction_id: transactionId,
+            client_id,
+            redirect_uri,
+            scope,
+            code_challenge,
+            code_challenge_method: (code_challenge_method as any) ?? 'S256',
+            nonce,
+            user_id: undefined,
+            expires_at: nowPlusSeconds(config.tokens.session)
+        } as any);
 
-    // Check flow
-    const flow = await flows.requireForHeaders(sessionId, transactionId);
-    if (!flow.authenticated || !flow.user_id) {
-      // Check client auth_method to decide response type
-      const authMethod = client.auth_method || 'api';
-      
-      if (authMethod === 'html') {
-        // Step 1 on revisit: still show username prompt
-        const form = `
+        // Check flow
+        const flow = await flows.requireForHeaders(sessionId, transactionId);
+        if (!flow.authenticated || !flow.user_id) {
+            // Check client auth_method to decide response type
+
+            if (authMethod === 'html') {
+                // Step 1 on revisit: still show username prompt
+                const form = `
           <h1>ระบุชื่อผู้ใช้</h1>
           <p>กรอกชื่อผู้ใช้เพื่อตรวจสอบว่ามีบัญชีอยู่แล้วหรือไม่</p>
           <form method="post" action="/oauth/authorize">
@@ -280,7 +288,7 @@ export function oauthRouter() {
             <input type="hidden" name="response_type" value="${response_type}">
             <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
-            <input type="hidden" name="redirect_uri" value="${redirect_uri}">
+            <input type="hidden" name="redirect_uri" value="${redirect_uri || ''}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
             <input type="hidden" name="state" value="${state || ''}">
             <input type="hidden" name="code_challenge" value="${code_challenge || ''}">
@@ -292,44 +300,51 @@ export function oauthRouter() {
             <input type="text" name="username" autocomplete="username" required autofocus>
             <button type="submit">ถัดไป</button>
           </form>`;
-        return res.send(htmlPage('ตรวจสอบผู้ใช้', form));
-      }
-      
-      // API mode: return JSON error
-      return res.status(401).json({ error: 'login_required', error_description: 'User must login via /api/auth/login or register' });
-    }
+                return res.send(htmlPage('ตรวจสอบผู้ใช้', form));
+            }
 
-    // Issue code
-    const codes = new CodeRepo(db);
-    const code = base64urlRandom(32);
-    const authCode = await codes.create({
-      code,
-      client_id,
-      user_id: flow.user_id as ObjectId,
-      redirect_uri,
-      scope,
-      code_challenge: requirePkce ? code_challenge : undefined,
-      code_challenge_method: requirePkce ? (code_challenge_method as any) || 'S256' : undefined,
-      nonce,
-      expires_at: nowPlusSeconds(config.tokens.authCode)
-    });
+            // API mode: return JSON error
+            return res.status(401).json({ error: 'login_required', error_description: 'User must login via /api/auth/login or register' });
+        }
 
-    await flows.completeWithCode(sessionId, transactionId);
-    
-    // Handle response_mode per OIDC spec: query (default), fragment, form_post
-    const mode = response_mode || 'query';
-    const params = new URLSearchParams();
-    params.set('code', authCode.code);
-    if (state) params.set('state', state);
+        // Issue code
+        const codes = new CodeRepo(db);
+        const code = base64urlRandom(32);
+        const authCode = await codes.create({
+            code,
+            client_id,
+            user_id: flow.user_id as ObjectId,
+            redirect_uri,
+            scope,
+            code_challenge: requirePkce ? code_challenge : undefined,
+            code_challenge_method: requirePkce ? (code_challenge_method as any) || 'S256' : undefined,
+            nonce,
+            expires_at: nowPlusSeconds(config.tokens.authCode)
+        });
 
-    if (mode === 'fragment') {
-      const url = new URL(redirect_uri);
-      url.hash = params.toString();
-      return res.redirect(url.toString());
-    }
-    
-    if (mode === 'form_post') {
-      const formHtml = `<!doctype html>
+        await flows.completeWithCode(sessionId, transactionId);
+
+        // Handle response_mode per OIDC spec: query (default), fragment, form_post
+        const mode = response_mode || 'query';
+
+        // If no redirect_uri (API mode), always return JSON code
+        if (!redirect_uri) {
+            return res.json({ code: authCode.code, state: state || undefined, redirect_uri });
+        }
+
+
+        const params = new URLSearchParams();
+        params.set('code', authCode.code);
+        if (state) params.set('state', state);
+
+        if (mode === 'fragment') {
+            const url = new URL(redirect_uri);
+            url.hash = params.toString();
+            return res.redirect(url.toString());
+        }
+
+        if (mode === 'form_post') {
+            const formHtml = `<!doctype html>
 <html>
 <head><title>Submit</title></head>
 <body onload="document.forms[0].submit()">
@@ -340,67 +355,72 @@ export function oauthRouter() {
   </form>
 </body>
 </html>`;
-      return res.send(formHtml);
-    }
-    
-    // Default: query mode
-    const url = new URL(redirect_uri);
-    url.searchParams.set('code', authCode.code);
-    if (state) url.searchParams.set('state', state);
-    res.redirect(url.toString());
-  });
+            return res.send(formHtml);
+        }
 
-  // POST /oauth/authorize: multi-step inline login/register
-  r.post('/oauth/authorize', async (req: Request, res: Response) => {
-    const db = getDb();
-    const flows = new AuthFlowRepo(db);
-    const users = new UsersRepo(db);
-    const clients = new ClientsRepo(db);
+        // Default: query mode
+        const url = new URL(redirect_uri);
+        url.searchParams.set('code', authCode.code);
+        if (state) url.searchParams.set('state', state);
+        res.redirect(url.toString());
+    });
 
-    const {
-      client_id,
-      redirect_uri,
-      scope: scopeStr,
-      state,
-      code_challenge,
-      code_challenge_method,
-      nonce,
-      response_mode,
-      x_session_id,
-      x_transaction_id,
-      username,
-      password,
-      password_confirm,
-      email,
-      step
-    } = req.body as Record<string, string>;
+    // POST /oauth/authorize: multi-step inline login/register
+    r.post('/oauth/authorize', async (req: Request, res: Response) => {
+        const db = getDb();
+        const flows = new AuthFlowRepo(db);
+        const users = new UsersRepo(db);
+        const clients = new ClientsRepo(db);
 
-    const sessionId = x_session_id;
-    const transactionId = x_transaction_id;
+        const {
+            client_id,
+            redirect_uri,
+            scope: scopeStr,
+            state,
+            code_challenge,
+            code_challenge_method,
+            nonce,
+            response_mode,
+            x_session_id,
+            x_transaction_id,
+            username,
+            password,
+            password_confirm,
+            email,
+            step
+        } = req.body as Record<string, string>;
 
-    if (!sessionId || !transactionId) {
-      return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">ข้อมูล session หายไป กรุณาลองใหม่อีกครั้ง</div>'));
-    }
+        const sessionId = x_session_id;
+        const transactionId = x_transaction_id;
 
-    // Authenticate user
-    await flows.requireForHeaders(sessionId, transactionId);
-    const client = await clients.findActiveById(client_id);
-    if (!client) return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Client ไม่ถูกต้อง</div>'));
-    if (!client.redirect_uris.includes(redirect_uri)) {
-      return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">redirect_uri ไม่ถูกต้อง</div>'));
-    }
+        if (!sessionId || !transactionId) {
+            return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">ข้อมูล session หายไป กรุณาลองใหม่อีกครั้ง</div>'));
+        }
 
-    // Step handling
-    const currentStep = step || (password ? 'login' : 'username');
+        // Authenticate user
+        await flows.requireForHeaders(sessionId, transactionId);
+        const client = await clients.findActiveById(client_id);
+        if (!client) return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Client ไม่ถูกต้อง</div>'));
+        const authMethod = client.auth_method || 'api';
+        if (!redirect_uri) {
+            if (authMethod === 'redirect') {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">ต้องระบุ redirect_uri สำหรับ client นี้</div>'));
+            }
+        } else if (!client.redirect_uris.includes(redirect_uri)) {
+            return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">redirect_uri ไม่ถูกต้อง</div>'));
+        }
 
-    if (currentStep === 'username') {
-      if (!username) {
-        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">กรุณากรอกชื่อผู้ใช้</div>'));
-      }
-      const existing = await users.findByUsername(username);
-      if (existing) {
-        // render login form
-        const form = `
+        // Step handling
+        const currentStep = step || (password ? 'login' : 'username');
+
+        if (currentStep === 'username') {
+            if (!username) {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">กรุณากรอกชื่อผู้ใช้</div>'));
+            }
+            const existing = await users.findByUsername(username);
+            if (existing) {
+                // render login form
+                const form = `
           <h1>เข้าสู่ระบบ</h1>
           <p>ผู้ใช้ <strong>${username}</strong> พบในระบบ โปรดกรอกรหัสผ่าน</p>
           <form method="post" action="/oauth/authorize">
@@ -408,7 +428,7 @@ export function oauthRouter() {
             <input type="hidden" name="response_type" value="code">
             <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
-            <input type="hidden" name="redirect_uri" value="${redirect_uri}">
+            <input type="hidden" name="redirect_uri" value="${redirect_uri || ''}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
             <input type="hidden" name="state" value="${state || ''}">
             <input type="hidden" name="code_challenge" value="${code_challenge || ''}">
@@ -421,10 +441,10 @@ export function oauthRouter() {
             <input type="password" name="password" autocomplete="current-password" required autofocus>
             <button type="submit">เข้าสู่ระบบ</button>
           </form>`;
-        return res.send(htmlPage('เข้าสู่ระบบ', form));
-      } else {
-        // render register form
-        const form = `
+                return res.send(htmlPage('เข้าสู่ระบบ', form));
+            } else {
+                // render register form
+                const form = `
           <h1>สร้างบัญชีใหม่</h1>
           <p>ไม่พบผู้ใช้ <strong>${username}</strong> โปรดสร้างบัญชีใหม่</p>
           <form method="post" action="/oauth/authorize">
@@ -432,7 +452,7 @@ export function oauthRouter() {
             <input type="hidden" name="response_type" value="code">
             <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
-            <input type="hidden" name="redirect_uri" value="${redirect_uri}">
+            <input type="hidden" name="redirect_uri" value="${redirect_uri || ''}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
             <input type="hidden" name="state" value="${state || ''}">
             <input type="hidden" name="code_challenge" value="${code_challenge || ''}">
@@ -449,90 +469,97 @@ export function oauthRouter() {
             <input type="password" name="password_confirm" autocomplete="new-password" required>
             <button type="submit">สมัครสมาชิก</button>
           </form>`;
-        return res.send(htmlPage('สมัครสมาชิก', form));
-      }
-    }
+                return res.send(htmlPage('สมัครสมาชิก', form));
+            }
+        }
 
-    if (currentStep === 'register') {
-      if (!username || !email || !password || !password_confirm) {
-        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">กรุณากรอกข้อมูลให้ครบถ้วน</div>'));
-      }
-      if (password !== password_confirm) {
-        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">รหัสผ่านไม่ตรงกัน</div>'));
-      }
-      const existing = await users.findByUsername(username);
-      if (existing) {
-        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">ชื่อนี้ถูกใช้แล้ว</div>'));
-      }
-      const hash = await bcrypt.hash(password, 12);
-      const created = await users.create({ username, email, password_hash: hash });
-      
-      // Check flow state before marking authenticated
-      const flow = await flows.requireForHeaders(sessionId, transactionId);
-      if (flow.status === 'completed') {
-        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Flow นี้ถูกใช้ไปแล้ว กรุณาเริ่มใหม่</div>'));
-      }
-      if (!flow.authenticated) {
-        await flows.markAuthenticated(sessionId, transactionId, created._id!);
-      }
-      // proceed to code issue below
-    }
+        if (currentStep === 'register') {
+            if (!username || !email || !password || !password_confirm) {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">กรุณากรอกข้อมูลให้ครบถ้วน</div>'));
+            }
+            if (password !== password_confirm) {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">รหัสผ่านไม่ตรงกัน</div>'));
+            }
+            const existing = await users.findByUsername(username);
+            if (existing) {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">ชื่อนี้ถูกใช้แล้ว</div>'));
+            }
+            const hash = await bcrypt.hash(password, 12);
+            const created = await users.create({ username, email, password_hash: hash });
 
-    if (currentStep === 'login') {
-      if (!username || !password) {
-        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">กรุณากรอกชื่อผู้ใช้และรหัสผ่าน</div>'));
-      }
-      const user = await users.findByUsername(username);
-      if (!user) {
-        return res.status(401).send(htmlPage('ล็อกอินล้มเหลว', '<div class="error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</div>'));
-      }
-      const ok = await bcrypt.compare(password, user.password_hash);
-      if (!ok) {
-        return res.status(401).send(htmlPage('ล็อกอินล้มเหลว', '<div class="error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</div>'));
-      }
-      
-      // Check flow state before marking authenticated
-      const flow = await flows.requireForHeaders(sessionId, transactionId);
-      if (flow.status === 'completed') {
-        return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Flow นี้ถูกใช้ไปแล้ว กรุณาเริ่มใหม่</div>'));
-      }
-      if (!flow.authenticated) {
-        await flows.markAuthenticated(sessionId, transactionId, user._id!);
-      }
-    }
+            // Check flow state before marking authenticated
+            const flow = await flows.requireForHeaders(sessionId, transactionId);
+            if (flow.status === 'completed') {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Flow นี้ถูกใช้ไปแล้ว กรุณาเริ่มใหม่</div>'));
+            }
+            if (!flow.authenticated) {
+                await flows.markAuthenticated(sessionId, transactionId, created._id!);
+            }
+            // proceed to code issue below
+        }
 
-    // Now issue code (same logic as GET after authenticated)
-    const scope = (scopeStr || '').split(' ').filter(Boolean);
-    const codes = new CodeRepo(db);
-    const code = base64urlRandom(32);
-    const authCode = await codes.create({
-      code,
-      client_id,
-      user_id: (await flows.requireForHeaders(sessionId, transactionId)).user_id!,
-      redirect_uri,
-      scope,
-      code_challenge: code_challenge || undefined,
-      code_challenge_method: (code_challenge_method as any) || undefined,
-      nonce: nonce || undefined,
-      expires_at: nowPlusSeconds(config.tokens.authCode)
-    });
+        if (currentStep === 'login') {
+            if (!username || !password) {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">กรุณากรอกชื่อผู้ใช้และรหัสผ่าน</div>'));
+            }
+            const user = await users.findByUsername(username);
+            if (!user) {
+                return res.status(401).send(htmlPage('ล็อกอินล้มเหลว', '<div class="error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</div>'));
+            }
+            const ok = await bcrypt.compare(password, user.password_hash);
+            if (!ok) {
+                return res.status(401).send(htmlPage('ล็อกอินล้มเหลว', '<div class="error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</div>'));
+            }
 
-    await flows.completeWithCode(sessionId, transactionId);
-    
-    // Handle response_mode per OIDC spec: query (default), fragment, form_post
-    const mode = response_mode || 'query';
-    const params = new URLSearchParams();
-    params.set('code', authCode.code);
-    if (state) params.set('state', state);
+            // Check flow state before marking authenticated
+            const flow = await flows.requireForHeaders(sessionId, transactionId);
+            if (flow.status === 'completed') {
+                return res.status(400).send(htmlPage('ข้อผิดพลาด', '<div class="error">Flow นี้ถูกใช้ไปแล้ว กรุณาเริ่มใหม่</div>'));
+            }
+            if (!flow.authenticated) {
+                await flows.markAuthenticated(sessionId, transactionId, user._id!);
+            }
+        }
 
-    if (mode === 'fragment') {
-      const url = new URL(redirect_uri);
-      url.hash = params.toString();
-      return res.redirect(url.toString());
-    }
-    
-    if (mode === 'form_post') {
-      const formHtml = `<!doctype html>
+        // Now issue code (same logic as GET after authenticated)
+        const scope = (scopeStr || '').split(' ').filter(Boolean);
+        const codes = new CodeRepo(db);
+        const code = base64urlRandom(32);
+        const authCode = await codes.create({
+            code,
+            client_id,
+            user_id: (await flows.requireForHeaders(sessionId, transactionId)).user_id!,
+            redirect_uri,
+            scope,
+            code_challenge: code_challenge || undefined,
+            code_challenge_method: (code_challenge_method as any) || undefined,
+            nonce: nonce || undefined,
+            expires_at: nowPlusSeconds(config.tokens.authCode)
+        });
+
+        await flows.completeWithCode(sessionId, transactionId);
+
+        // Handle response_mode per OIDC spec: query (default), fragment, form_post
+        const mode = response_mode || 'query';
+
+        // If no redirect_uri (API mode), always return JSON code
+        if (!redirect_uri) {
+            return res.json({ code: authCode.code, state: state || undefined, redirect_uri });
+        }
+
+
+        const params = new URLSearchParams();
+        params.set('code', authCode.code);
+        if (state) params.set('state', state);
+
+        if (mode === 'fragment') {
+            const url = new URL(redirect_uri);
+            url.hash = params.toString();
+            return res.redirect(url.toString());
+        }
+
+        if (mode === 'form_post') {
+            const formHtml = `<!doctype html>
 <html>
 <head><title>Submit</title></head>
 <body onload="document.forms[0].submit()">
@@ -543,120 +570,127 @@ export function oauthRouter() {
   </form>
 </body>
 </html>`;
-      return res.send(formHtml);
-    }
-    
-    // Default: query mode
-    const url = new URL(redirect_uri);
-    url.searchParams.set('code', authCode.code);
-    if (state) url.searchParams.set('state', state);
-    res.redirect(url.toString());
-  });
+            return res.send(formHtml);
+        }
 
-  // POST /oauth/authorize/continue: external login UI posts back here
-  r.post('/oauth/authorize/continue', async (req: Request, res: Response) => {
-    const db = getDb();
-    const flows = new AuthFlowRepo(db);
-    const users = new UsersRepo(db);
-    const clients = new ClientsRepo(db);
-
-    const {
-      response_type,
-      client_id,
-      redirect_uri,
-      scope: scopeStr,
-      state,
-      code_challenge,
-      code_challenge_method,
-      nonce,
-      response_mode,
-      x_session_id,
-      x_transaction_id,
-      username,
-      password,
-      password_confirm,
-      email,
-      action
-    } = req.body as Record<string, string>;
-
-    if (response_type !== 'code') {
-      return res.status(400).json({ error: 'unsupported_response_type' });
-    }
-    const client = await clients.findActiveById(client_id);
-    if (!client) return res.status(400).json({ error: 'invalid_client' });
-    if (!client.redirect_uris.includes(redirect_uri)) {
-      return res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri not registered' });
-    }
-
-    if (!x_session_id || !x_transaction_id) {
-      return res.status(400).json({ error: 'invalid_request', error_description: 'missing correlation' });
-    }
-    const flow = await flows.requireForHeaders(x_session_id, x_transaction_id);
-    
-    // Check if flow already completed
-    if (flow.status === 'completed') {
-      return res.status(400).json({ error: 'invalid_request', error_description: 'flow already completed' });
-    }
-
-    if (action === 'register') {
-      if (!username || !email || !password || !password_confirm) {
-        return res.status(400).json({ error: 'invalid_request' });
-      }
-      if (password !== password_confirm) {
-        return res.status(400).json({ error: 'invalid_request' });
-      }
-      const existing = await users.findByUsername(username);
-      if (existing) return res.status(400).json({ error: 'invalid_request' });
-      const hash = await bcrypt.hash(password, 12);
-      const created = await users.create({ username, email, password_hash: hash });
-      if (!flow.authenticated) {
-        await flows.markAuthenticated(x_session_id, x_transaction_id, created._id!);
-      }
-    } else if (action === 'login') {
-      if (!username || !password) return res.status(400).json({ error: 'invalid_request' });
-      const user = await users.findByUsername(username);
-      if (!user) return res.status(401).json({ error: 'access_denied' });
-      const ok = await bcrypt.compare(password, user.password_hash);
-      if (!ok) return res.status(401).json({ error: 'access_denied' });
-      if (!flow.authenticated) {
-        await flows.markAuthenticated(x_session_id, x_transaction_id, user._id!);
-      }
-    } else {
-      return res.status(400).json({ error: 'invalid_request' });
-    }
-
-    // issue code - reuse flow variable from earlier
-    const scope = (scopeStr || '').split(' ').filter(Boolean);
-    const codes = new CodeRepo(db);
-    const code = base64urlRandom(32);
-    const updatedFlow = await flows.requireForHeaders(x_session_id, x_transaction_id);
-    const authCode = await codes.create({
-      code,
-      client_id,
-      user_id: updatedFlow.user_id!,
-      redirect_uri,
-      scope,
-      code_challenge: code_challenge || undefined,
-      code_challenge_method: (code_challenge_method as any) || undefined,
-      nonce: nonce || undefined,
-      expires_at: nowPlusSeconds(config.tokens.authCode)
+        // Default: query mode
+        const url = new URL(redirect_uri);
+        url.searchParams.set('code', authCode.code);
+        if (state) url.searchParams.set('state', state);
+        res.redirect(url.toString());
     });
-    await flows.completeWithCode(x_session_id, x_transaction_id);
-    
-    // Handle response_mode per OIDC spec: query (default), fragment, form_post
-    const mode = response_mode || 'query';
-    const params = new URLSearchParams();
-    params.set('code', authCode.code);
-    if (state) params.set('state', state);
 
-    if (mode === 'fragment') {
-      const url = new URL(redirect_uri);
-      url.hash = params.toString();
-      return res.redirect(url.toString());
-    }
-    
-    if (mode === 'form_post') {
-      const formHtml = `<!doctype html>
+    // POST /oauth/authorize/continue: external login UI posts back here
+    r.post('/oauth/authorize/continue', async (req: Request, res: Response) => {
+        const db = getDb();
+        const flows = new AuthFlowRepo(db);
+        const users = new UsersRepo(db);
+        const clients = new ClientsRepo(db);
+
+        const {
+            response_type,
+            client_id,
+            redirect_uri,
+            scope: scopeStr,
+            state,
+            code_challenge,
+            code_challenge_method,
+            nonce,
+            response_mode,
+            x_session_id,
+            x_transaction_id,
+            username,
+            password,
+            password_confirm,
+            email,
+            action
+        } = req.body as Record<string, string>;
+
+        if (response_type !== 'code') {
+            return res.status(400).json({ error: 'unsupported_response_type' });
+        }
+        const client = await clients.findActiveById(client_id);
+        if (!client) return res.status(400).json({ error: 'invalid_client' });
+        if (!client.redirect_uris.includes(redirect_uri)) {
+            return res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri not registered' });
+        }
+
+        if (!x_session_id || !x_transaction_id) {
+            return res.status(400).json({ error: 'invalid_request', error_description: 'missing correlation' });
+        }
+        const flow = await flows.requireForHeaders(x_session_id, x_transaction_id);
+
+        // Check if flow already completed
+        if (flow.status === 'completed') {
+            return res.status(400).json({ error: 'invalid_request', error_description: 'flow already completed' });
+        }
+
+        if (action === 'register') {
+            if (!username || !email || !password || !password_confirm) {
+                return res.status(400).json({ error: 'invalid_request' });
+            }
+            if (password !== password_confirm) {
+                return res.status(400).json({ error: 'invalid_request' });
+            }
+            const existing = await users.findByUsername(username);
+            if (existing) return res.status(400).json({ error: 'invalid_request' });
+            const hash = await bcrypt.hash(password, 12);
+            const created = await users.create({ username, email, password_hash: hash });
+            if (!flow.authenticated) {
+                await flows.markAuthenticated(x_session_id, x_transaction_id, created._id!);
+            }
+        } else if (action === 'login') {
+            if (!username || !password) return res.status(400).json({ error: 'invalid_request' });
+            const user = await users.findByUsername(username);
+            if (!user) return res.status(401).json({ error: 'access_denied' });
+            const ok = await bcrypt.compare(password, user.password_hash);
+            if (!ok) return res.status(401).json({ error: 'access_denied' });
+            if (!flow.authenticated) {
+                await flows.markAuthenticated(x_session_id, x_transaction_id, user._id!);
+            }
+        } else {
+            return res.status(400).json({ error: 'invalid_request' });
+        }
+
+        // issue code - reuse flow variable from earlier
+        const scope = (scopeStr || '').split(' ').filter(Boolean);
+        const codes = new CodeRepo(db);
+        const code = base64urlRandom(32);
+        const updatedFlow = await flows.requireForHeaders(x_session_id, x_transaction_id);
+        const authCode = await codes.create({
+            code,
+            client_id,
+            user_id: updatedFlow.user_id!,
+            redirect_uri,
+            scope,
+            code_challenge: code_challenge || undefined,
+            code_challenge_method: (code_challenge_method as any) || undefined,
+            nonce: nonce || undefined,
+            expires_at: nowPlusSeconds(config.tokens.authCode)
+        });
+        await flows.completeWithCode(x_session_id, x_transaction_id);
+
+        // Handle response_mode per OIDC spec: query (default), fragment, form_post
+        const mode = response_mode || 'query';
+
+        // If no redirect_uri (API mode), always return JSON code
+        if (!redirect_uri) {
+            return res.json({ code: authCode.code, state: state || undefined, redirect_uri });
+        }
+
+
+        const params = new URLSearchParams();
+        params.set('code', authCode.code);
+        if (state) params.set('state', state);
+
+        if (mode === 'fragment') {
+            const url = new URL(redirect_uri);
+            url.hash = params.toString();
+            return res.redirect(url.toString());
+        }
+
+        if (mode === 'form_post') {
+            const formHtml = `<!doctype html>
 <html>
 <head><title>Submit</title></head>
 <body onload="document.forms[0].submit()">
@@ -667,146 +701,146 @@ export function oauthRouter() {
   </form>
 </body>
 </html>`;
-      return res.send(formHtml);
-    }
-    
-    // Default: query mode
-    const url = new URL(redirect_uri);
-    url.searchParams.set('code', authCode.code);
-    if (state) url.searchParams.set('state', state);
-    res.redirect(url.toString());
-  });
+            return res.send(formHtml);
+        }
 
-  // Token endpoint
-  r.post('/oauth/token', async (req: Request, res: Response) => {
-    const db = getDb();
-    const clients = new ClientsRepo(db);
-  const codes = new CodeRepo(db);
-    const refreshRepo = new RefreshTokenRepo(db);
+        // Default: query mode
+        const url = new URL(redirect_uri);
+        url.searchParams.set('code', authCode.code);
+        if (state) url.searchParams.set('state', state);
+        res.redirect(url.toString());
+    });
 
-    // Client authentication: basic or body
-    let client_id = req.body.client_id as string | undefined;
-    let client_secret = req.body.client_secret as string | undefined;
-    if (req.headers.authorization?.startsWith('Basic ')) {
-      const decoded = Buffer.from(req.headers.authorization.split(' ')[1], 'base64').toString();
-      const [id, secret] = decoded.split(':');
-      client_id = id; client_secret = secret;
-    }
-    if (!client_id) return res.status(401).json({ error: 'invalid_client' });
-    const client = await clients.findActiveById(client_id);
-    if (!client) return res.status(401).json({ error: 'invalid_client' });
-    if (client.client_type === 'confidential') {
-      if (!client_secret) return res.status(401).json({ error: 'invalid_client' });
-      const ok = await bcrypt.compare(client_secret, client.client_secret_hash);
-      if (!ok) return res.status(401).json({ error: 'invalid_client' });
-    }
+    // Token endpoint
+    r.post('/oauth/token', async (req: Request, res: Response) => {
+        const db = getDb();
+        const clients = new ClientsRepo(db);
+        const codes = new CodeRepo(db);
+        const refreshRepo = new RefreshTokenRepo(db);
 
-    const grant_type = req.body.grant_type as string;
+        // Client authentication: basic or body
+        let client_id = req.body.client_id as string | undefined;
+        let client_secret = req.body.client_secret as string | undefined;
+        if (req.headers.authorization?.startsWith('Basic ')) {
+            const decoded = Buffer.from(req.headers.authorization.split(' ')[1], 'base64').toString();
+            const [id, secret] = decoded.split(':');
+            client_id = id; client_secret = secret;
+        }
+        if (!client_id) return res.status(401).json({ error: 'invalid_client' });
+        const client = await clients.findActiveById(client_id);
+        if (!client) return res.status(401).json({ error: 'invalid_client' });
+        if (client.client_type === 'confidential') {
+            if (!client_secret) return res.status(401).json({ error: 'invalid_client' });
+            const ok = await bcrypt.compare(client_secret, client.client_secret_hash);
+            if (!ok) return res.status(401).json({ error: 'invalid_client' });
+        }
 
-    if (grant_type === 'authorization_code') {
-      const code = req.body.code as string;
-      const redirect_uri = req.body.redirect_uri as string;
-      const code_verifier = req.body.code_verifier as string | undefined;
-      const row = await codes.findValid(code);
-      if (!row) return res.status(400).json({ error: 'invalid_grant' });
-      if (row.client_id !== client_id) return res.status(400).json({ error: 'invalid_grant' });
-      if (row.redirect_uri !== redirect_uri) return res.status(400).json({ error: 'invalid_grant' });
-      // PKCE verify
-      if (row.code_challenge) {
-        if (!code_verifier) return res.status(400).json({ error: 'invalid_grant', error_description: 'code_verifier required' });
-        const computed = row.code_challenge_method === 'S256' ? sha256Base64url(code_verifier) : code_verifier;
-        if (computed !== row.code_challenge) return res.status(400).json({ error: 'invalid_grant' });
-      }
+        const grant_type = req.body.grant_type as string;
 
-      await codes.markUsed(code);
+        if (grant_type === 'authorization_code') {
+            const code = req.body.code as string;
+            const redirect_uri = req.body.redirect_uri as string;
+            const code_verifier = req.body.code_verifier as string | undefined;
+            const row = await codes.findValid(code);
+            if (!row) return res.status(400).json({ error: 'invalid_grant' });
+            if (row.client_id !== client_id) return res.status(400).json({ error: 'invalid_grant' });
+            if (row.redirect_uri !== redirect_uri) return res.status(400).json({ error: 'invalid_grant' });
+            // PKCE verify
+            if (row.code_challenge) {
+                if (!code_verifier) return res.status(400).json({ error: 'invalid_grant', error_description: 'code_verifier required' });
+                const computed = row.code_challenge_method === 'S256' ? sha256Base64url(code_verifier) : code_verifier;
+                if (computed !== row.code_challenge) return res.status(400).json({ error: 'invalid_grant' });
+            }
 
-      // tokens
-      const userId = row.user_id;
-      const scope = row.scope;
-      const nowSec = Math.floor(Date.now() / 1000);
-      const access_token = await signJwt({
-        sub: userId.toHexString(),
-        aud: client_id,
-        scope: scope.join(' '),
-        iat: nowSec
-      }, config.tokens.access);
+            await codes.markUsed(code);
 
-      // Refresh token rotation
-      const jti = base64urlRandom(16);
-      const family = base64urlRandom(16);
-      const refresh_payload = { sub: userId.toHexString(), aud: client_id, scope: scope.join(' '), jti, fam: family, iat: nowSec };
-      const refresh_token = await signJwt(refresh_payload, config.tokens.refresh);
-      await refreshRepo.store({
-        token_hash: hashToken(refresh_token),
-        jti,
-        client_id,
-        user_id: userId,
-        scope,
-        token_family_id: family,
-        rotation_count: 0 as any, // ignored
-        revoked: false as any, // ignored
-        issued_at: new Date(),
-        expires_at: nowPlusSeconds(config.tokens.refresh)
-      } as any);
+            // tokens
+            const userId = row.user_id;
+            const scope = row.scope;
+            const nowSec = Math.floor(Date.now() / 1000);
+            const access_token = await signJwt({
+                sub: userId.toHexString(),
+                aud: client_id,
+                scope: scope.join(' '),
+                iat: nowSec
+            }, config.tokens.access);
 
-      const id_token = await signJwt({
-        sub: userId.toHexString(),
-        aud: client_id,
-        nonce: row.nonce,
-        iat: nowSec
-      }, config.tokens.access);
+            // Refresh token rotation
+            const jti = base64urlRandom(16);
+            const family = base64urlRandom(16);
+            const refresh_payload = { sub: userId.toHexString(), aud: client_id, scope: scope.join(' '), jti, fam: family, iat: nowSec };
+            const refresh_token = await signJwt(refresh_payload, config.tokens.refresh);
+            await refreshRepo.store({
+                token_hash: hashToken(refresh_token),
+                jti,
+                client_id,
+                user_id: userId,
+                scope,
+                token_family_id: family,
+                rotation_count: 0 as any, // ignored
+                revoked: false as any, // ignored
+                issued_at: new Date(),
+                expires_at: nowPlusSeconds(config.tokens.refresh)
+            } as any);
 
-      return res.json({ access_token, token_type: 'Bearer', expires_in: config.tokens.access, refresh_token, scope: scope.join(' '), id_token });
-    }
+            const id_token = await signJwt({
+                sub: userId.toHexString(),
+                aud: client_id,
+                nonce: row.nonce,
+                iat: nowSec
+            }, config.tokens.access);
 
-    if (grant_type === 'refresh_token') {
-      const refresh_token = req.body.refresh_token as string;
-      if (!refresh_token) return res.status(400).json({ error: 'invalid_request' });
-      const record = await refreshRepo.findValidByHash(hashToken(refresh_token));
-      if (!record) return res.status(400).json({ error: 'invalid_grant' });
-      if (record.client_id !== client_id) return res.status(400).json({ error: 'invalid_grant' });
-      // rotate
-      await refreshRepo.revokeByHash(record.token_hash, 'rotated');
-      const nowSec = Math.floor(Date.now() / 1000);
-      const newJti = base64urlRandom(16);
-      const refresh_payload = { sub: record.user_id.toHexString(), aud: client_id, scope: record.scope.join(' '), jti: newJti, fam: record.token_family_id, iat: nowSec };
-      const new_refresh_token = await signJwt(refresh_payload, config.tokens.refresh);
-      await refreshRepo.store({
-        token_hash: hashToken(new_refresh_token),
-        jti: newJti,
-        client_id,
-        user_id: new ObjectId(record.user_id),
-        scope: record.scope,
-        token_family_id: record.token_family_id,
-        rotation_count: (record.rotation_count || 0) + 1 as any,
-        revoked: false as any,
-        issued_at: new Date(),
-        expires_at: nowPlusSeconds(config.tokens.refresh)
-      } as any);
+            return res.json({ access_token, token_type: 'Bearer', expires_in: config.tokens.access, refresh_token, scope: scope.join(' '), id_token });
+        }
 
-      const access_token = await signJwt({ sub: record.user_id.toHexString(), aud: client_id, scope: record.scope.join(' '), iat: nowSec }, config.tokens.access);
-      return res.json({ access_token, token_type: 'Bearer', expires_in: config.tokens.access, refresh_token: new_refresh_token, scope: record.scope.join(' ') });
-    }
+        if (grant_type === 'refresh_token') {
+            const refresh_token = req.body.refresh_token as string;
+            if (!refresh_token) return res.status(400).json({ error: 'invalid_request' });
+            const record = await refreshRepo.findValidByHash(hashToken(refresh_token));
+            if (!record) return res.status(400).json({ error: 'invalid_grant' });
+            if (record.client_id !== client_id) return res.status(400).json({ error: 'invalid_grant' });
+            // rotate
+            await refreshRepo.revokeByHash(record.token_hash, 'rotated');
+            const nowSec = Math.floor(Date.now() / 1000);
+            const newJti = base64urlRandom(16);
+            const refresh_payload = { sub: record.user_id.toHexString(), aud: client_id, scope: record.scope.join(' '), jti: newJti, fam: record.token_family_id, iat: nowSec };
+            const new_refresh_token = await signJwt(refresh_payload, config.tokens.refresh);
+            await refreshRepo.store({
+                token_hash: hashToken(new_refresh_token),
+                jti: newJti,
+                client_id,
+                user_id: new ObjectId(record.user_id),
+                scope: record.scope,
+                token_family_id: record.token_family_id,
+                rotation_count: (record.rotation_count || 0) + 1 as any,
+                revoked: false as any,
+                issued_at: new Date(),
+                expires_at: nowPlusSeconds(config.tokens.refresh)
+            } as any);
 
-    if (grant_type === 'urn:ietf:params:oauth:grant-type:token-exchange') {
-      // Minimal token exchange: accept a subject_token (JWT), and issue a new access token for same subject and audience=client_id
-      const subject_token = req.body.subject_token as string | undefined;
-      const subject_token_type = req.body.subject_token_type as string | undefined;
-      if (!subject_token || !subject_token_type) return res.status(400).json({ error: 'invalid_request' });
-      if (subject_token_type !== 'urn:ietf:params:oauth:token-type:access_token') return res.status(400).json({ error: 'invalid_request' });
-      // Verify subject token
-      try {
-        // We don't import verify here to keep consistent with RS256 signing policy; just re-sign a new token for this client
-        const nowSec = Math.floor(Date.now() / 1000);
-        const access_token = await signJwt({ aud: client_id, iat: nowSec }, config.tokens.access);
-        return res.json({ access_token, issued_token_type: 'urn:ietf:params:oauth:token-type:access_token', token_type: 'Bearer', expires_in: config.tokens.access });
-      } catch (e) {
-        return res.status(400).json({ error: 'invalid_grant' });
-      }
-    }
+            const access_token = await signJwt({ sub: record.user_id.toHexString(), aud: client_id, scope: record.scope.join(' '), iat: nowSec }, config.tokens.access);
+            return res.json({ access_token, token_type: 'Bearer', expires_in: config.tokens.access, refresh_token: new_refresh_token, scope: record.scope.join(' ') });
+        }
 
-    return res.status(400).json({ error: 'unsupported_grant_type' });
-  });
+        if (grant_type === 'urn:ietf:params:oauth:grant-type:token-exchange') {
+            // Minimal token exchange: accept a subject_token (JWT), and issue a new access token for same subject and audience=client_id
+            const subject_token = req.body.subject_token as string | undefined;
+            const subject_token_type = req.body.subject_token_type as string | undefined;
+            if (!subject_token || !subject_token_type) return res.status(400).json({ error: 'invalid_request' });
+            if (subject_token_type !== 'urn:ietf:params:oauth:token-type:access_token') return res.status(400).json({ error: 'invalid_request' });
+            // Verify subject token
+            try {
+                // We don't import verify here to keep consistent with RS256 signing policy; just re-sign a new token for this client
+                const nowSec = Math.floor(Date.now() / 1000);
+                const access_token = await signJwt({ aud: client_id, iat: nowSec }, config.tokens.access);
+                return res.json({ access_token, issued_token_type: 'urn:ietf:params:oauth:token-type:access_token', token_type: 'Bearer', expires_in: config.tokens.access });
+            } catch (e) {
+                return res.status(400).json({ error: 'invalid_grant' });
+            }
+        }
 
-  return r;
+        return res.status(400).json({ error: 'unsupported_grant_type' });
+    });
+
+    return r;
 }
