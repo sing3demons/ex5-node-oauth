@@ -7,6 +7,7 @@ import { UsersRepo } from '../repos/usersRepo.js';
 import { base64urlRandom, nowPlusSeconds, uuidv4 } from '../utils/ids.js';
 import { config } from '../config/env.js';
 import { signJwt, verifyJwt, decryptJwe, encryptJwe } from '../utils/jwt.js';
+import { shouldIssueIdToken, shouldIssueRefreshToken, buildIdTokenPayload } from '../utils/oidc.js';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { RefreshTokenRepo } from '../repos/refreshTokenRepo.js';
@@ -717,6 +718,7 @@ export function oauthRouter() {
         const clients = new ClientsRepo(db);
         const codes = new CodeRepo(db);
         const refreshRepo = new RefreshTokenRepo(db);
+        const users = new UsersRepo(db);
 
         // Client authentication: basic or body
         let client_id = req.body.client_id as string | undefined;
@@ -765,32 +767,51 @@ export function oauthRouter() {
                 iat: nowSec
             }, config.tokens.access);
 
-            // Refresh token rotation
-            const jti = base64urlRandom(16);
-            const family = base64urlRandom(16);
-            const refresh_payload = { sub: userId.toHexString(), aud: client_id, scope: scope.join(' '), jti, fam: family, iat: nowSec };
-            const refresh_token = await signJwt(refresh_payload, config.tokens.refresh);
-            await refreshRepo.store({
-                token_hash: hashToken(refresh_token),
-                jti,
-                client_id,
-                user_id: userId,
-                scope,
-                token_family_id: family,
-                rotation_count: 0 as any, // ignored
-                revoked: false as any, // ignored
-                issued_at: new Date(),
-                expires_at: nowPlusSeconds(config.tokens.refresh)
-            } as any);
+            // Conditionally issue refresh_token only when 'offline_access' is requested
+            let refresh_token: string | undefined;
+            if (shouldIssueRefreshToken(scope)) {
+                const jti = base64urlRandom(16);
+                const family = base64urlRandom(16);
+                const refresh_payload = { sub: userId.toHexString(), aud: client_id, scope: scope.join(' '), jti, fam: family, iat: nowSec };
+                refresh_token = await signJwt(refresh_payload, config.tokens.refresh);
+                await refreshRepo.store({
+                    token_hash: hashToken(refresh_token),
+                    jti,
+                    client_id,
+                    user_id: userId,
+                    scope,
+                    token_family_id: family,
+                    rotation_count: 0 as any, // ignored
+                    revoked: false as any, // ignored
+                    issued_at: new Date(),
+                    expires_at: nowPlusSeconds(config.tokens.refresh)
+                } as any);
+            }
 
-            const id_token = await signJwt({
-                sub: userId.toHexString(),
-                aud: client_id,
-                nonce: row.nonce,
-                iat: nowSec
-            }, config.tokens.access);
+            // Conditionally include id_token only when 'openid' is requested
+            let id_token: string | undefined;
+            if (shouldIssueIdToken(scope)) {
+                const userDoc = await users.col().findOne({ _id: userId, status: 'active' } as any);
+                const idTokenPayload = buildIdTokenPayload({
+                    sub: userId.toHexString(),
+                    aud: client_id,
+                    nonce: row.nonce,
+                    iat: nowSec,
+                    scopes: scope,
+                    user: userDoc as any
+                });
+                id_token = await signJwt(idTokenPayload, config.tokens.access);
+            }
 
-            return res.json({ access_token, token_type: 'Bearer', expires_in: config.tokens.access, refresh_token, scope: scope.join(' '), id_token });
+            const response: any = {
+                access_token,
+                token_type: 'Bearer',
+                expires_in: config.tokens.access,
+                scope: scope.join(' ')
+            };
+            if (refresh_token) response.refresh_token = refresh_token;
+            if (id_token) response.id_token = id_token;
+            return res.json(response);
         }
 
         if (grant_type === 'refresh_token') {
@@ -819,7 +840,32 @@ export function oauthRouter() {
             } as any);
 
             const access_token = await signJwt({ sub: record.user_id.toHexString(), aud: client_id, scope: record.scope.join(' '), iat: nowSec }, config.tokens.access);
-            return res.json({ access_token, token_type: 'Bearer', expires_in: config.tokens.access, refresh_token: new_refresh_token, scope: record.scope.join(' ') });
+            // If original scope included 'openid', also return a fresh id_token per OIDC Section 12
+            let id_token: string | undefined;
+            if (shouldIssueIdToken(record.scope)) {
+                // Fetch user to enrich claims according to scopes
+                const uId = record.user_id instanceof ObjectId ? record.user_id : new ObjectId(record.user_id);
+                const userDoc = await users.col().findOne({ _id: uId, status: 'active' } as any);
+                const subStr = (record.user_id as any).toHexString ? (record.user_id as any).toHexString() : uId.toHexString();
+                const idTokenPayload = buildIdTokenPayload({
+                    sub: subStr,
+                    aud: client_id,
+                    iat: nowSec,
+                    scopes: record.scope,
+                    user: userDoc as any
+                });
+                id_token = await signJwt(idTokenPayload, config.tokens.access);
+            }
+
+            const response: any = {
+                access_token,
+                token_type: 'Bearer',
+                expires_in: config.tokens.access,
+                refresh_token: new_refresh_token,
+                scope: record.scope.join(' ')
+            };
+            if (id_token) response.id_token = id_token;
+            return res.json(response);
         }
 
         if (grant_type === 'urn:ietf:params:oauth:grant-type:token-exchange') {

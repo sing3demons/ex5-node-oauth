@@ -91,6 +91,7 @@ npm run seed:client -- \
 - Health: `GET /healthz`
 - OIDC Discovery: `GET /.well-known/openid-configuration`
 - JWKS: `GET /.well-known/jwks.json`
+- UserInfo: `GET /userinfo` (or `POST /userinfo`) — Bearer access_token (JWS or JWE)
 - Authorize: `GET /oauth/authorize` (behavior depends on client `auth_method`)
 - Token: `POST /oauth/token` (authorization_code, refresh_token, token-exchange)
 - Auth: `POST /api/auth/register`, `POST /api/auth/login` (API mode only; requires correlation headers)
@@ -180,9 +181,54 @@ Example: `GET /oauth/authorize?...&response_mode=json`
 
 `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` with `subject_token_type=urn:ietf:params:oauth:token-type:access_token` accepted; issues a new RS256 access token for the requesting client.
 
+### JWS/JWE support and flags
+
+The Token Exchange endpoint accepts both JWS (RS256 signed) and JWE (RSA-OAEP + A256GCM) as `subject_token`.
+
+Behavior can be controlled by environment flags and an optional per-request override:
+
+- `TOKEN_EXCHANGE_REQUIRE_SUBJECT_JWE` (boolean, default: false)
+  - If `true`, the server REQUIRES the incoming `subject_token` to be a JWE (5-part token). JWS subject tokens will be rejected.
+- `TOKEN_EXCHANGE_ISSUE_JWE_ACCESS` (boolean, default: false)
+  - If `true`, the server will issue the new access_token as JWE by default.
+- Per-request override: `is_encrypted_jwe=true|1|yes`
+  - When provided in the token exchange request body, forces the issued access_token to be JWE for that call, regardless of the default.
+
+Example (JWS subject token, request JWE response):
+
+```sh
+curl -X POST "$ISSUER/oauth/token" \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+  -d "subject_token=$SUBJECT_ACCESS_TOKEN" \
+  -d "subject_token_type=urn:ietf:params:oauth:token-type:access_token" \
+  -d "is_encrypted_jwe=true"
+```
+
+Example (require JWE subject tokens globally):
+
+```
+TOKEN_EXCHANGE_REQUIRE_SUBJECT_JWE=true
+```
+
+Example (always issue JWE access tokens from token-exchange):
+
+```
+TOKEN_EXCHANGE_ISSUE_JWE_ACCESS=true
+```
+
+Notes:
+- The server auto-detects token format by part count: JWS=3 parts, JWE=5 parts.
+- `actor_token` (optional) is supported as JWS or JWE; the issued token will include `act: { sub }` when present.
+
 ## Notes
 
 - No cookies, no SSO.
 - All tokens are RS256 signed via `jose`.
 - Refresh token rotation enforced; old refresh tokens are revoked.
 - TTL indexes configured for authorization codes, refresh tokens, and ephemeral auth flows.
+- UserInfo returns claims filtered by scopes in the access_token:
+  - `openid`: returns only `sub`
+  - `profile`: adds `preferred_username`, `updated_at`
+  - `email`: adds `email`, `email_verified`

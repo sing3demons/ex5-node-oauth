@@ -3,6 +3,13 @@ import { signJwt, verifyJwt, getJwks, encryptJwe, decryptJwe } from '../src/util
 import { JWTPayload } from 'jose';
 
 describe('JWT Utils', () => {
+  function mutateBase64UrlSegment(seg: string): string {
+    if (!seg || seg.length === 0) return 'A';
+    const idx = seg.length - 1;
+    const ch = seg[idx];
+    const alt = ch === 'A' ? 'B' : 'A';
+    return seg.slice(0, idx) + alt;
+  }
   describe('signJwt and verifyJwt', () => {
     it('should sign and verify a JWT token successfully', async () => {
       const payload: JWTPayload = {
@@ -40,10 +47,10 @@ describe('JWT Utils', () => {
     it('should fail verification for tampered token', async () => {
       const token = await signJwt({ sub: 'test' }, 300);
       const [header, payload, signature] = token.split('.');
-      
-      // Tamper with payload
-      const tamperedToken = `${header}.${payload.slice(0, -1)}X.${signature}`;
-      
+
+      // Tamper with payload using deterministic base64url-safe mutation
+      const tamperedToken = `${header}.${mutateBase64UrlSegment(payload)}.${signature}`;
+
       await expect(verifyJwt(tamperedToken)).rejects.toThrow();
     });
 
@@ -123,10 +130,10 @@ describe('JWT Utils', () => {
     it('should fail decryption for tampered JWE', async () => {
       const jwe = await encryptJwe({ sub: 'test' });
       const [header, encKey, iv, ciphertext, tag] = jwe.split('.');
-      
-      // Tamper with ciphertext
-      const tamperedJwe = `${header}.${encKey}.${iv}.${ciphertext.slice(0, -1)}X.${tag}`;
-      
+
+      // Tamper with ciphertext using deterministic base64url-safe mutation
+      const tamperedJwe = `${header}.${encKey}.${iv}.${mutateBase64UrlSegment(ciphertext)}.${tag}`;
+
       await expect(decryptJwe(tamperedJwe)).rejects.toThrow();
     });
 
