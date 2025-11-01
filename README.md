@@ -115,27 +115,33 @@ The server supports three `auth_method` modes per client:
 ### 2. **Inline HTML mode** (`auth_method=html`)
 
 **Flow:**
-- User visits `GET /oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=...&state=...&code_challenge=...`
+- User visits `GET /oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=...&state=...&code_challenge=...&response_mode=...`
 - Server renders a **username-first form** inline:
   - Step 1: Enter username
   - Step 2a: If username exists → show login form (password only)
   - Step 2b: If username doesn't exist → show register form (email + password + confirm)
-- After successful login/register, server issues code and redirects to `redirect_uri?code=...&state=...`
+- After successful login/register, server issues code and responds based on `response_mode`:
+  - `query` (default): redirect to `redirect_uri?code=...&state=...`
+  - `fragment`: redirect to `redirect_uri#code=...&state=...`
+  - `form_post`: auto-submit HTML form posting code to redirect_uri
 
 **No correlation headers needed** — the server generates and carries them in hidden form fields.
 
 ### 3. **External redirect mode** (`auth_method=redirect`)
 
 **Flow:**
-- User visits `GET /oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=...&state=...&code_challenge=...`
+- User visits `GET /oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=...&state=...&code_challenge=...&response_mode=...`
 - Server generates correlation IDs and **302 redirects** to `client.external_login_url` with:
   - `continue`: callback URL to `POST /oauth/authorize/continue`
-  - All original authorize params (response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method, nonce)
+  - All original authorize params (response_type, client_id, redirect_uri, scope, state, code_challenge, code_challenge_method, nonce, response_mode)
   - Correlation IDs (x_session_id, x_transaction_id)
 - External login page collects credentials and **POSTs** to the `continue` URL with:
   - `action=login` (username, password) or `action=register` (username, email, password, password_confirm)
   - All received parameters (correlation + authorize params)
-- Server authenticates, issues code, and redirects to original `redirect_uri?code=...&state=...`
+- Server authenticates, issues code, and responds based on `response_mode`:
+  - `query` (default): redirect to `redirect_uri?code=...&state=...`
+  - `fragment`: redirect to `redirect_uri#code=...&state=...`
+  - `form_post`: auto-submit HTML form posting code to redirect_uri
 
 **Test page provided:** `test-external-login.html` (open in browser on port 5174 for testing)
 
@@ -152,6 +158,15 @@ If authorize is called before login/register, the server responds with `401 { er
 - If `REQUIRE_PKCE=true` or client `require_pkce=true`:
   - Authorize must include `code_challenge` and `code_challenge_method=S256|plain`
   - Token must include `code_verifier`
+
+## Response Mode (OIDC standard)
+
+The server supports the following `response_mode` values per OIDC spec:
+- **`query`** (default): Authorization code returned in query string (`?code=...`)
+- **`fragment`**: Authorization code returned in URL fragment (`#code=...`)
+- **`form_post`**: Authorization code posted via auto-submitting HTML form
+
+Example: `GET /oauth/authorize?...&response_mode=form_post`
 
 ## Token Exchange (minimal)
 

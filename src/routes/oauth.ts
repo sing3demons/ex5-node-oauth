@@ -145,6 +145,7 @@ export function oauthRouter() {
       code_challenge,
       code_challenge_method,
       nonce,
+      response_mode,
       x_session_id,
       x_transaction_id
     } = req.query as Record<string, string>;
@@ -210,6 +211,7 @@ export function oauthRouter() {
           <form method="post" action="/oauth/authorize">
             <input type="hidden" name="step" value="username">
             <input type="hidden" name="response_type" value="${response_type}">
+            <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
             <input type="hidden" name="redirect_uri" value="${redirect_uri}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
@@ -237,7 +239,8 @@ export function oauthRouter() {
       url.searchParams.set('response_type', response_type);
       url.searchParams.set('client_id', client_id);
       url.searchParams.set('redirect_uri', redirect_uri);
-      if (scopeStr) url.searchParams.set('scope', scopeStr);
+  if (scopeStr) url.searchParams.set('scope', scopeStr);
+  if (response_mode) url.searchParams.set('response_mode', response_mode);
       if (state) url.searchParams.set('state', state);
       if (code_challenge) url.searchParams.set('code_challenge', code_challenge);
       if (code_challenge_method) url.searchParams.set('code_challenge_method', code_challenge_method);
@@ -275,6 +278,7 @@ export function oauthRouter() {
           <form method="post" action="/oauth/authorize">
             <input type="hidden" name="step" value="username">
             <input type="hidden" name="response_type" value="${response_type}">
+            <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
             <input type="hidden" name="redirect_uri" value="${redirect_uri}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
@@ -311,7 +315,35 @@ export function oauthRouter() {
     });
 
     await flows.completeWithCode(sessionId, transactionId);
+    
+    // Handle response_mode per OIDC spec: query (default), fragment, form_post
+    const mode = response_mode || 'query';
+    const params = new URLSearchParams();
+    params.set('code', authCode.code);
+    if (state) params.set('state', state);
 
+    if (mode === 'fragment') {
+      const url = new URL(redirect_uri);
+      url.hash = params.toString();
+      return res.redirect(url.toString());
+    }
+    
+    if (mode === 'form_post') {
+      const formHtml = `<!doctype html>
+<html>
+<head><title>Submit</title></head>
+<body onload="document.forms[0].submit()">
+  <form method="post" action="${redirect_uri}">
+    <input type="hidden" name="code" value="${authCode.code}">
+    ${state ? `<input type="hidden" name="state" value="${state}">` : ''}
+    <noscript><button type="submit">Continue</button></noscript>
+  </form>
+</body>
+</html>`;
+      return res.send(formHtml);
+    }
+    
+    // Default: query mode
     const url = new URL(redirect_uri);
     url.searchParams.set('code', authCode.code);
     if (state) url.searchParams.set('state', state);
@@ -333,6 +365,7 @@ export function oauthRouter() {
       code_challenge,
       code_challenge_method,
       nonce,
+      response_mode,
       x_session_id,
       x_transaction_id,
       username,
@@ -373,6 +406,7 @@ export function oauthRouter() {
           <form method="post" action="/oauth/authorize">
             <input type="hidden" name="step" value="login">
             <input type="hidden" name="response_type" value="code">
+            <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
             <input type="hidden" name="redirect_uri" value="${redirect_uri}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
@@ -396,6 +430,7 @@ export function oauthRouter() {
           <form method="post" action="/oauth/authorize">
             <input type="hidden" name="step" value="register">
             <input type="hidden" name="response_type" value="code">
+            <input type="hidden" name="response_mode" value="${response_mode || ''}">
             <input type="hidden" name="client_id" value="${client_id}">
             <input type="hidden" name="redirect_uri" value="${redirect_uri}">
             <input type="hidden" name="scope" value="${scopeStr || ''}">
@@ -483,7 +518,35 @@ export function oauthRouter() {
     });
 
     await flows.completeWithCode(sessionId, transactionId);
+    
+    // Handle response_mode per OIDC spec: query (default), fragment, form_post
+    const mode = response_mode || 'query';
+    const params = new URLSearchParams();
+    params.set('code', authCode.code);
+    if (state) params.set('state', state);
 
+    if (mode === 'fragment') {
+      const url = new URL(redirect_uri);
+      url.hash = params.toString();
+      return res.redirect(url.toString());
+    }
+    
+    if (mode === 'form_post') {
+      const formHtml = `<!doctype html>
+<html>
+<head><title>Submit</title></head>
+<body onload="document.forms[0].submit()">
+  <form method="post" action="${redirect_uri}">
+    <input type="hidden" name="code" value="${authCode.code}">
+    ${state ? `<input type="hidden" name="state" value="${state}">` : ''}
+    <noscript><button type="submit">Continue</button></noscript>
+  </form>
+</body>
+</html>`;
+      return res.send(formHtml);
+    }
+    
+    // Default: query mode
     const url = new URL(redirect_uri);
     url.searchParams.set('code', authCode.code);
     if (state) url.searchParams.set('state', state);
@@ -506,6 +569,7 @@ export function oauthRouter() {
       code_challenge,
       code_challenge_method,
       nonce,
+      response_mode,
       x_session_id,
       x_transaction_id,
       username,
@@ -578,6 +642,35 @@ export function oauthRouter() {
       expires_at: nowPlusSeconds(config.tokens.authCode)
     });
     await flows.completeWithCode(x_session_id, x_transaction_id);
+    
+    // Handle response_mode per OIDC spec: query (default), fragment, form_post
+    const mode = response_mode || 'query';
+    const params = new URLSearchParams();
+    params.set('code', authCode.code);
+    if (state) params.set('state', state);
+
+    if (mode === 'fragment') {
+      const url = new URL(redirect_uri);
+      url.hash = params.toString();
+      return res.redirect(url.toString());
+    }
+    
+    if (mode === 'form_post') {
+      const formHtml = `<!doctype html>
+<html>
+<head><title>Submit</title></head>
+<body onload="document.forms[0].submit()">
+  <form method="post" action="${redirect_uri}">
+    <input type="hidden" name="code" value="${authCode.code}">
+    ${state ? `<input type="hidden" name="state" value="${state}">` : ''}
+    <noscript><button type="submit">Continue</button></noscript>
+  </form>
+</body>
+</html>`;
+      return res.send(formHtml);
+    }
+    
+    // Default: query mode
     const url = new URL(redirect_uri);
     url.searchParams.set('code', authCode.code);
     if (state) url.searchParams.set('state', state);
