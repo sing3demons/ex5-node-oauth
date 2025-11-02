@@ -18,9 +18,21 @@ enum LogDestination {
 
 interface LoggerConfig {
   destination: LogDestination;
+  // Optional per-type destinations override the global destination
+  detailDestination?: LogDestination;
+  summaryDestination?: LogDestination;
   filePath?: string;           // Path for detail logs (backward compatibility)
   detailFilePath?: string;     // Path for detail logs
   summaryFilePath?: string;    // Path for summary logs
+  // Date-based naming (per-type)
+  detailDirname?: string;      // Directory for detail logs when using date-based naming
+  detailFilename?: string;     // Filename template, supports %DATE%
+  detailDatePattern?: string;  // e.g., 'YYYY-MM-DD-HH'
+  detailExtension?: string;    // e.g., '.log'
+  summaryDirname?: string;     // Directory for summary logs when using date-based naming
+  summaryFilename?: string;    // Filename template, supports %DATE%
+  summaryDatePattern?: string; // e.g., 'YYYY-MM-DD-HH'
+  summaryExtension?: string;   // e.g., '.log'
   enableAsync?: boolean;       // Async file writing for performance
   bufferSize?: number;         // Buffer size for batched writing
   flushInterval?: number;      // Auto-flush interval in ms
@@ -582,7 +594,7 @@ class StructuredLogger implements ILogger {
     const content = this.detailBuffer.join('\n') + '\n';
     this.detailBuffer = [];
 
-    const filePath = this.config.separateFiles ? this.config.detailFilePath : (this.config.detailFilePath || this.config.filePath);
+    const filePath = this.getFilePathForLogType('detail');
     if (filePath) {
       this.writeToFile(content, filePath, 'detail');
     }
@@ -597,7 +609,7 @@ class StructuredLogger implements ILogger {
     const content = this.summaryBuffer.join('\n') + '\n';
     this.summaryBuffer = [];
 
-    const filePath = this.config.separateFiles ? this.config.summaryFilePath : (this.config.summaryFilePath || this.config.filePath);
+    const filePath = this.getFilePathForLogType('summary');
     if (filePath) {
       this.writeToFile(content, filePath, 'summary');
     }
@@ -694,7 +706,12 @@ class StructuredLogger implements ILogger {
     const logLine = JSON.stringify(cleaned);
     const logType = log.type as 'detail' | 'summary';
 
-    switch (this.config.destination) {
+    // Determine destination per log type with fallback to global destination
+    const dest = logType === 'summary'
+      ? (this.config.summaryDestination ?? this.config.destination)
+      : (this.config.detailDestination ?? this.config.destination);
+
+    switch (dest) {
       case LogDestination.console:
         console.log(logLine);
         break;
@@ -739,11 +756,52 @@ class StructuredLogger implements ILogger {
    * Get appropriate file path for log type
    */
   private getFilePathForLogType(logType: 'detail' | 'summary'): string | undefined {
+    // Date-based naming if dirname and filename are provided for the type
+    if (logType === 'summary' && this.config.summaryDirname && this.config.summaryFilename) {
+      const date = this.formatDate(new Date(), this.config.summaryDatePattern || 'YYYY-MM-DD');
+      const base = this.config.summaryFilename.replace('%DATE%', date);
+      const ext = this.config.summaryExtension ?? '.log';
+      return this.joinPath(this.config.summaryDirname, base + ext);
+    }
+
+    if (logType === 'detail' && this.config.detailDirname && this.config.detailFilename) {
+      const date = this.formatDate(new Date(), this.config.detailDatePattern || 'YYYY-MM-DD');
+      const base = this.config.detailFilename.replace('%DATE%', date);
+      const ext = this.config.detailExtension ?? '.log';
+      return this.joinPath(this.config.detailDirname, base + ext);
+    }
+
+    // Fallback to existing path logic
     if (this.config.separateFiles) {
       return logType === 'summary' ? this.config.summaryFilePath : this.config.detailFilePath;
     } else {
       return this.config.detailFilePath || this.config.summaryFilePath || this.config.filePath;
     }
+  }
+
+  /** Simple date formatter supporting tokens: YYYY, MM, DD, HH, mm, ss */
+  private formatDate(date: Date, pattern: string): string {
+    const pad = (n: number) => (n < 10 ? '0' + n : '' + n);
+    const YYYY = date.getFullYear();
+    const MM = pad(date.getMonth() + 1);
+    const DD = pad(date.getDate());
+    const HH = pad(date.getHours());
+    const mm = pad(date.getMinutes());
+    const ss = pad(date.getSeconds());
+    return pattern
+      .replace(/YYYY/g, String(YYYY))
+      .replace(/MM/g, MM)
+      .replace(/DD/g, DD)
+      .replace(/HH/g, HH)
+      .replace(/mm/g, mm)
+      .replace(/ss/g, ss);
+  }
+
+  /** Minimal path join that works cross-platform for our simple use */
+  private joinPath(dirname: string, filename: string): string {
+    if (!dirname) return filename;
+    if (dirname.endsWith('/') || dirname.endsWith('\\')) return dirname + filename;
+    return dirname + '/' + filename;
   }
 
   /**

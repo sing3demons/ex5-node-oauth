@@ -30,6 +30,23 @@ const logger = new StructuredLogger('oauth-service', {}, {
 });
 ```
 
+### Per-Type Destinations (detail vs summary)
+
+คุณสามารถกำหนดปลายทางของ detail และ summary ให้ต่างกันได้ เช่น detail ไปไฟล์ แต่ summary ออก console เพื่อดูภาพรวมแบบเรียลไทม์:
+
+```typescript
+const logger = new StructuredLogger('oauth-service', {}, {
+  // ค่า default ทั่วไป
+  destination: LogDestination.file,
+  // override เฉพาะประเภท
+  detailDestination: LogDestination.file,
+  summaryDestination: LogDestination.console,
+  separateFiles: true,
+  detailFilePath: './logs/oauth-detail.log',
+  summaryFilePath: './logs/oauth-summary.log'
+});
+```
+
 ### Configuration Options
 
 | Option | Type | Description | Default |
@@ -38,11 +55,109 @@ const logger = new StructuredLogger('oauth-service', {}, {
 | `detailFilePath` | string | path สำหรับ detail logs | required เมื่อ `separateFiles: true` |
 | `summaryFilePath` | string | path สำหรับ summary logs | required เมื่อ `separateFiles: true` |
 | `destination` | enum | console, file, หรือ both | `console` |
+| `detailDestination` | enum | override ปลายทางของ detail | สืบทอดจาก `destination` |
+| `summaryDestination` | enum | override ปลายทางของ summary | สืบทอดจาก `destination` |
 | `enableAsync` | boolean | เปิดใช้งาน async writing | `true` |
 | `bufferSize` | number | ขนาด buffer (50-2000) | `100` |
 | `flushInterval` | number | interval การ flush (ms) | `5000` |
 | `rotateSize` | number | ขนาดไฟล์สำหรับ rotation (bytes) | `10MB` |
 | `maxFiles` | number | จำนวนไฟล์สูงสุดที่เก็บไว้ | `5` |
+
+### Configure ผ่าน ENV หรือ App Config
+
+รองรับการตั้งค่าผ่านตัวแปรแวดล้อม (ENV) หรืออ่านจาก config object ของแอป:
+
+ENV ที่รองรับ (ตัวอย่าง):
+
+```env
+# ค่า default
+LOG_DEST=both               # console | file | both
+LOG_ASYNC=true
+LOG_BUFFER_SIZE=200
+LOG_FLUSH_INTERVAL=3000
+LOG_ROTATE_SIZE=52428800    # 50MB
+LOG_MAX_FILES=10
+LOG_SEPARATE_FILES=true
+
+# เส้นทางไฟล์
+LOG_DETAIL_FILE=logs/oauth-detail.log
+LOG_SUMMARY_FILE=logs/oauth-summary.log
+
+# ปลายทางแยกประเภท (ถ้าไม่ตั้งจะสืบทอดจาก LOG_DEST)
+LOG_DETAIL_DEST=file
+LOG_SUMMARY_DEST=console
+
+# Date-based naming (optional)
+# Summary example as requested:
+LOG_SUMMARY_DIRNAME=logs/summary
+LOG_SUMMARY_FILENAME=summary-%DATE%
+LOG_SUMMARY_DATE_PATTERN=YYYY-MM-DD-HH
+LOG_SUMMARY_EXTENSION=.log
+
+# Detail example (optional)
+# LOG_DETAIL_DIRNAME=logs/detail
+# LOG_DETAIL_FILENAME=detail-%DATE%
+# LOG_DETAIL_DATE_PATTERN=YYYY-MM-DD
+# LOG_DETAIL_EXTENSION=.log
+```
+
+การสร้าง logger จาก ENV:
+
+```typescript
+import { createLoggerFromEnv } from '../src/utils/loggerFactory.js';
+
+const logger = createLoggerFromEnv('oauth-service');
+```
+
+การสร้างจาก app config (เช่นของ `src/config/env.ts` ที่มีฟิลด์ `logging`):
+
+```typescript
+import { config } from '../src/config/env.js';
+import { createLoggerFromAppConfig } from '../src/utils/loggerFactory.js';
+
+// โครงสร้างที่รองรับใน config.logging
+// {
+//   destination: 'file' | 'console' | 'both',
+//   detailDestination?: 'file' | 'console' | 'both',
+//   summaryDestination?: 'file' | 'console' | 'both',
+//   filePath?: string,
+//   detailFilePath?: string,
+//   summaryFilePath?: string,
+//   enableAsync?: boolean,
+//   bufferSize?: number,
+//   flushInterval?: number,
+//   rotateSize?: number,
+//   maxFiles?: number,
+//   separateFiles?: boolean
+// }
+
+const logger = createLoggerFromAppConfig(config, 'oauth-service');
+```
+
+ตัวอย่างโครงสร้าง `config.logging` ที่รองรับ date-based naming:
+
+```ts
+export const config = {
+  // ...
+  logging: {
+    destination: 'file',
+    separateFiles: true,
+    // Per-type destination overrides (optional)
+    detailDestination: 'file',
+    summaryDestination: 'console',
+    // Date-based naming (summary)
+    summaryDirname: 'logs/summary',
+    summaryFilename: 'summary-%DATE%',
+    summaryDatePattern: 'YYYY-MM-DD-HH',
+    summaryExtension: '.log',
+    // Date-based naming (detail) optional
+    // detailDirname: 'logs/detail',
+    // detailFilename: 'detail-%DATE%',
+    // detailDatePattern: 'YYYY-MM-DD',
+    // detailExtension: '.log'
+  }
+};
+```
 
 ## Log Types
 
