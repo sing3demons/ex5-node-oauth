@@ -94,6 +94,8 @@ class StructuredLogger implements ILogger {
   private flushTimer?: NodeJS.Timeout;
   // Track last transaction id that emitted a summary to enforce one-summary-per-transaction
   private lastSummaryTxId?: string;
+  // Track start time per transaction to auto-calc duration
+  private txStartById: Map<string, number> = new Map();
 
   constructor(service: string = 'oauth-service', context: LogContext = {}, config?: Partial<LoggerConfig>) {
     this.service = service;
@@ -150,6 +152,11 @@ class StructuredLogger implements ILogger {
    */
   setContext(context: Partial<LogContext>): this {
     this.context = { ...this.context, ...context };
+    // Initialize start time for new transaction if provided
+    const tx = this.getCurrentTxKey();
+    if (!this.txStartById.has(tx)) {
+      this.txStartById.set(tx, Date.now());
+    }
     return this;
   }
 
@@ -169,6 +176,8 @@ class StructuredLogger implements ILogger {
     data: Record<string, unknown>,
     maskingRules?: MaskingRule[]
   ): this {
+    // Ensure start time exists for current transaction
+    this.ensureStartForCurrentTx();
     const message = this.buildMessage(data, maskingRules);
     this.writeLog('info', 'detail', actionInfo, message);
     return this;
@@ -182,6 +191,7 @@ class StructuredLogger implements ILogger {
     data: Record<string, unknown>,
     maskingRules?: MaskingRule[]
   ): this {
+    this.ensureStartForCurrentTx();
     const message = this.buildMessage(data, maskingRules);
     this.writeLog('debug', 'detail', actionInfo, message);
     return this;
@@ -195,6 +205,7 @@ class StructuredLogger implements ILogger {
     data: Record<string, unknown>,
     maskingRules?: MaskingRule[]
   ): this {
+    this.ensureStartForCurrentTx();
     const message = this.buildMessage(data, maskingRules);
     this.writeLog('warn', 'detail', actionInfo, message);
     return this;
@@ -208,6 +219,7 @@ class StructuredLogger implements ILogger {
     data: Record<string, unknown>,
     maskingRules?: MaskingRule[]
   ): this {
+    this.ensureStartForCurrentTx();
     const message = this.buildMessage(data, maskingRules);
     this.writeLog('error', 'detail', actionInfo, message);
     return this;
@@ -222,6 +234,14 @@ class StructuredLogger implements ILogger {
     if (this.lastSummaryTxId === currentTx) {
       // Ignore duplicate summaries for the same transaction to make usage safe
       return this;
+    }
+
+    // Auto duration if not provided
+    if (durMs === undefined) {
+      const start = this.txStartById.get(currentTx);
+      if (start !== undefined) {
+        durMs = Math.max(0, Date.now() - start);
+      }
     }
 
     const log = {
@@ -242,8 +262,23 @@ class StructuredLogger implements ILogger {
     this.write(log);
     // Mark this transaction summarized and cleanup resources
     this.lastSummaryTxId = currentTx;
+    // Remove start mark for this transaction to avoid memory growth
+    this.txStartById.delete(currentTx);
     this.cleanupAfterSummary();
     return this;
+  }
+
+  /** Get current transaction key (transactionId | recordName | default) */
+  private getCurrentTxKey(): string {
+    return this.context.transactionId || this.context.recordName || 'default';
+  }
+
+  /** Ensure we have a start timestamp for the current transaction */
+  private ensureStartForCurrentTx(): void {
+    const tx = this.getCurrentTxKey();
+    if (!this.txStartById.has(tx)) {
+      this.txStartById.set(tx, Date.now());
+    }
   }
 
   /**
