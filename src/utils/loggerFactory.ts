@@ -35,7 +35,7 @@ function resolvePath(p?: string): string | undefined {
   return isAbsolute(p) ? p : join(__dirname, '../../', p);
 }
 
-export function createLoggerFromEnv(service: string = 'oauth-service') {
+export function createLoggerFromEnv(service?: string) {
   const env = process.env;
 
   // Global/defaults
@@ -97,7 +97,7 @@ export function createLoggerFromEnv(service: string = 'oauth-service') {
  * Create a logger using application's config object (e.g., from src/config/env.ts)
  * If config.logging is present, it will be used; otherwise falls back to env vars.
  */
-export function createLoggerFromAppConfig(appConfig: any, service: string = 'oauth-service') {
+export function createLoggerFromAppConfig(appConfig: any, service?: string) {
   const logging = appConfig?.logging;
   if (!logging) {
     return createLoggerFromEnv(service);

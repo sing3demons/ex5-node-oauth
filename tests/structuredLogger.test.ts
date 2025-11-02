@@ -28,7 +28,7 @@ describe('StructuredLogger', () => {
       defaultLogger.info({ action: 'inbound', actionDescription: 'test' }, {});
       
       expect(consoleLogSpy).toHaveBeenCalledWith(
-        expect.stringContaining('"service":"oauth-service"')
+        expect.stringContaining('"service":"oauth2-oidc-server"')
       );
     });
 

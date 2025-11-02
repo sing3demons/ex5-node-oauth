@@ -10,7 +10,7 @@ const __dirname = dirname(__filename);
 /**
  * Development configuration - Console only for immediate feedback
  */
-export const createDevelopmentLogger = (service: string = 'oauth-service') => {
+export const createDevelopmentLogger = (service?: string) => {
   const config: Partial<LoggerConfig> = {
     destination: LogDestination.console,
     enableAsync: false
@@ -22,7 +22,7 @@ export const createDevelopmentLogger = (service: string = 'oauth-service') => {
 /**
  * Production configuration - File only with high performance settings
  */
-export const createProductionLogger = (service: string = 'oauth-service') => {
+export const createProductionLogger = (service?: string) => {
   const config: Partial<LoggerConfig> = {
     destination: LogDestination.file,
     filePath: join(__dirname, '../../logs/oauth-service.log'),
@@ -39,7 +39,7 @@ export const createProductionLogger = (service: string = 'oauth-service') => {
 /**
  * Staging configuration - Both console and file for debugging
  */
-export const createStagingLogger = (service: string = 'oauth-service') => {
+export const createStagingLogger = (service?: string) => {
   const config: Partial<LoggerConfig> = {
     destination: LogDestination.both,
     filePath: join(__dirname, '../../logs/oauth-service-staging.log'),
@@ -56,7 +56,7 @@ export const createStagingLogger = (service: string = 'oauth-service') => {
 /**
  * High-performance configuration for high-throughput scenarios
  */
-export const createHighPerformanceLogger = (service: string = 'oauth-service') => {
+export const createHighPerformanceLogger = (service?: string) => {
   const config: Partial<LoggerConfig> = {
     destination: LogDestination.file,
     filePath: join(__dirname, '../../logs/oauth-service-hp.log'),
@@ -73,7 +73,7 @@ export const createHighPerformanceLogger = (service: string = 'oauth-service') =
 /**
  * Debug configuration with immediate file writing
  */
-export const createDebugLogger = (service: string = 'oauth-service') => {
+export const createDebugLogger = (service?: string) => {
   const config: Partial<LoggerConfig> = {
     destination: LogDestination.both,
     filePath: join(__dirname, '../../logs/oauth-service-debug.log'),
@@ -90,7 +90,7 @@ export const createDebugLogger = (service: string = 'oauth-service') => {
  */
 export const createLoggerForEnvironment = (
   environment: 'development' | 'staging' | 'production' | 'debug' | 'high-performance',
-  service: string = 'oauth-service'
+  service?: string
 ) => {
   switch (environment) {
     case 'development':
@@ -174,7 +174,7 @@ export class LoggerPerformanceMonitor {
  */
 export function demonstrateLoggerPerformance() {
   // High-performance logger for production
-  const logger = createHighPerformanceLogger('performance-test');
+  const logger = createHighPerformanceLogger();
 
   // Simulate high-throughput logging
   const startTime = Date.now();

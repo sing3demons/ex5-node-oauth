@@ -8,7 +8,7 @@ const __dirname = dirname(__filename);
 /**
  * Create logger with separate files for detail and summary logs
  */
-export const createSeparateFileLogger = (service: string = 'oauth-service') => {
+export const createSeparateFileLogger = (service?: string) => {
   return new StructuredLogger(service, {}, {
     destination: LogDestination.file,
     separateFiles: true,
@@ -25,7 +25,7 @@ export const createSeparateFileLogger = (service: string = 'oauth-service') => {
 /**
  * Create logger with separate files for production monitoring
  */
-export const createProductionSeparateLogger = (service: string = 'oauth-service') => {
+export const createProductionSeparateLogger = (service?: string) => {
   return new StructuredLogger(service, {}, {
     destination: LogDestination.file,
     separateFiles: true,
@@ -42,7 +42,7 @@ export const createProductionSeparateLogger = (service: string = 'oauth-service'
 /**
  * Create logger with separate files and console output
  */
-export const createStagingSeparateLogger = (service: string = 'oauth-service') => {
+export const createStagingSeparateLogger = (service?: string) => {
   return new StructuredLogger(service, {}, {
     destination: LogDestination.both,
     separateFiles: true,
@@ -59,7 +59,7 @@ export const createStagingSeparateLogger = (service: string = 'oauth-service') =
 /**
  * Create logger with separate files for audit and performance analysis
  */
-export const createAuditLogger = (service: string = 'oauth-service') => {
+export const createAuditLogger = (service?: string) => {
   return new StructuredLogger(service, {}, {
     destination: LogDestination.file,
     separateFiles: true,

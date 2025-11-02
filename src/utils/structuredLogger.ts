@@ -97,7 +97,11 @@ interface ILogger {
 }
 
 class StructuredLogger implements ILogger {
+  private static cachedServiceName?: string;
+  private static cachedVersion?: string;
+  
   private service: string;
+  private version: string;
   private context: LogContext;
   private dependencyMetadata: DependencyMetadata = {};
   private config: LoggerConfig;
@@ -109,8 +113,9 @@ class StructuredLogger implements ILogger {
   // Track start time per transaction to auto-calc duration
   private txStartById: Map<string, number> = new Map();
 
-  constructor(service: string = 'oauth-service', context: LogContext = {}, config?: Partial<LoggerConfig>) {
-    this.service = service;
+  constructor(service?: string, context: LogContext = {}, config?: Partial<LoggerConfig>) {
+    this.service = service || StructuredLogger.getDefaultServiceName();
+    this.version = StructuredLogger.getDefaultVersion();
     this.context = context;
     this.config = {
       destination: LogDestination.console,
@@ -143,6 +148,50 @@ class StructuredLogger implements ILogger {
     this.setupProcessHandlers();
   }
 
+  /** Get default service name from package.json if available (cached after first read) */
+  private static getDefaultServiceName(): string {
+    if (StructuredLogger.cachedServiceName !== undefined) {
+      return StructuredLogger.cachedServiceName;
+    }
+
+    let serviceName = 'oauth-service';
+    
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      // Try to find package.json by walking up from this file
+      let currentDir = __dirname;
+      for (let i = 0; i < 5; i++) {
+        const pkgPath = path.join(currentDir, 'package.json');
+        if (fs.existsSync(pkgPath)) {
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+          serviceName = pkg.name || 'oauth-service';
+          // Cache version while we're at it
+          StructuredLogger.cachedVersion = pkg.version || 'unknown';
+          break;
+        }
+        currentDir = path.dirname(currentDir);
+      }
+    } catch {
+      // Fallback if package.json not found or error reading
+    }
+    
+    StructuredLogger.cachedServiceName = serviceName;
+    return serviceName;
+  }
+
+  /** Get default version from package.json if available (cached after first read) */
+  private static getDefaultVersion(): string {
+    if (StructuredLogger.cachedVersion !== undefined) {
+      return StructuredLogger.cachedVersion;
+    }
+
+    // Trigger service name loading if not done yet, which also loads version
+    StructuredLogger.getDefaultServiceName();
+    
+    return StructuredLogger.cachedVersion || 'unknown';
+  }
+
   /**
    * Update a specific field in context or dependency metadata
    */
@@ -168,6 +217,8 @@ class StructuredLogger implements ILogger {
     const tx = this.getCurrentTxKey();
     if (!this.txStartById.has(tx)) {
       this.txStartById.set(tx, Date.now());
+      // Re-initialize timer if it was cleared after previous summary
+      this.reinitializeTimerIfNeeded();
     }
     return this;
   }
@@ -261,6 +312,7 @@ class StructuredLogger implements ILogger {
       level: result === 'error' ? 'warn' : 'info',
       type: 'summary' as LogType,
       service: this.context.service || this.service,
+      version: this.version,
       transactionId: this.context.transactionId,
       sessionId: this.context.sessionId,
       recordName: this.context.recordName,
@@ -341,6 +393,7 @@ class StructuredLogger implements ILogger {
       level,
       type,
       service: this.context.service || this.service,
+      version: this.version,
       transactionId: this.context.transactionId,
       sessionId: this.context.sessionId,
       recordName: this.context.recordName,
@@ -399,14 +452,27 @@ class StructuredLogger implements ILogger {
   }
 
   /**
-   * Cleanup resources after summary: flush buffers and clear dependency metadata.
-   * Note: we intentionally do not close the logger to keep shared usage safe.
+   * Cleanup resources after summary: flush buffers, clear metadata, and stop timers.
    */
   private cleanupAfterSummary(): void {
     // Immediate flush of any pending buffered logs
     this.flushBuffer();
     // Clear per-log-entry dependency metadata to avoid leakage
     this.clearDependencyMetadata();
+    // Stop auto-flush timer to prevent memory leaks
+    if (this.flushTimer) {
+      clearInterval(this.flushTimer);
+      this.flushTimer = undefined;
+    }
+  }
+
+  /**
+   * Re-initialize timer after cleanup if async file logging is enabled
+   */
+  private reinitializeTimerIfNeeded(): void {
+    if (this.config.destination !== LogDestination.console && this.config.enableAsync && !this.flushTimer) {
+      this.setupAutoFlush();
+    }
   }
 
   /**
