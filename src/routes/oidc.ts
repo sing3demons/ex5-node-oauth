@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { config } from '../config/env.js';
 import { getJwks, verifyJwt, decryptJwe } from '../utils/jwt.js';
 import { getDb } from '../utils/db.js';
-import { UsersRepo } from '../repos/usersRepo.js';
+import { UsersRepo } from '../repositories/usersRepo.js';
 import { ObjectId } from 'mongodb';
 
 export function oidcRouter() {

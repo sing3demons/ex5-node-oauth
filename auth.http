@@ -1,12 +1,31 @@
-BASE_URL=http://localhost:3000
-CLIENT_ID=app-web
-CLIENT_SECRET=secret123
-REDIRECT_URI="http://localhost:5173/callback"
-SCOPE="openid offline_access profile email"
+@BASE_URL=http://localhost:3000
+@CLIENT_ID=api-client
+@CLIENT_SECRET=api-secret
+@REDIRECT_URI=
+@SCOPE=openid profile email offline_access
 
-SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
-TX_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
-STATE=$(openssl rand -hex 8)
+# ⚠️ IMPORTANT: Generate NEW UUIDs for each flow run!
+# Use: https://www.uuidgenerator.net/ or `uuidgen | tr '[:upper:]' '[:lower:]'`
+# Uncomment ONE set below and comment the others:
+
+# Flow Run #1 (currently active)
+@SESSION_ID=550e8400-e29b-41d4-a716-446655440000
+@TX_ID=550e8400-e29b-41d4-a716-446655440001
+
+# Flow Run #2 (use for next run)
+# @SESSION_ID=6ba7b810-9dad-11d1-80b4-00c04fd430c8
+# @TX_ID=6ba7b811-9dad-11d1-80b4-00c04fd430c9
+
+# Flow Run #3 (use for third run)
+# @SESSION_ID=f47ac10b-58cc-4372-a567-0e02b2c3d479
+# @TX_ID=f47ac10c-58cc-4372-a567-0e02b2c3d47a
+
+@STATE=abc123xyz
+
+# PKCE values (S256)
+# verifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+@CODE_VERIFIER=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+@CODE_CHALLENGE=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
 
 ### ====================
 ### Health & Discovery
@@ -22,15 +41,19 @@ GET {{BASE_URL}}/.well-known/openid-configuration
 GET {{BASE_URL}}/.well-known/jwks.json
 
 ### ====================
-### HTML Mode Test (html-client)
+### HTML Mode Flow (Browser-based)
 ### ====================
 ### Open in browser:
 ### http://localhost:3000/oauth/authorize?response_type=code&client_id=html-client&redirect_uri=http://localhost:5173/callback&scope=openid%20profile&state=xyz123&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
 ###
-### Flow: username → login/register form → code redirect
+### Flow: 
+### 1. Enter username
+### 2. If exists → login form; if not → register form
+### 3. Submit → redirects with code
+### 4. Exchange code using Step 5 above (paste code and use html-client credentials)
 
 ### ====================
-### Redirect Mode Test (demo-client)
+### Redirect Mode Flow (External Login)
 ### ====================
 ### Open in browser:
 ### http://localhost:3000/oauth/authorize?response_type=code&client_id=demo-client&redirect_uri=http://localhost:5173/callback&scope=openid%20profile&state=xyz123&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
@@ -39,52 +62,71 @@ GET {{BASE_URL}}/.well-known/jwks.json
 ### Open test-external-login.html and it will POST to /oauth/authorize/continue
 
 ### ====================
-### API Mode Test (app-web)
+### API Mode Flow (Complete)
 ### ====================
+### ⚠️ Before starting: Switch to a NEW SESSION_ID/TX_ID set above!
+### Run these in order:
 
-### Step 1: Register
+### Step 1: Authorize (expect 401 login_required)
+GET {{BASE_URL}}/oauth/authorize?response_type=code&client_id={{CLIENT_ID}}&scope={{SCOPE}}&code_challenge={{CODE_CHALLENGE}}&code_challenge_method=S256
+X-Session-Id: {{SESSION_ID}}
+X-Transaction-Id: {{TX_ID}}
+
+### Step 2: Register new user (change username each time, e.g., alice124, alice125)
 POST {{BASE_URL}}/api/auth/register
 Content-Type: application/json
 X-Session-Id: {{SESSION_ID}}
 X-Transaction-Id: {{TX_ID}}
 
 {
-  "username": "testuser",
-  "email": "test@example.com",
-  "password": "password123"
+  "username": "alice125",
+  "email": "alice125@example.com",
+  "password": "P@ssw0rd!"
 }
 
-### Step 2: Authorize
-GET {{BASE_URL}}/oauth/authorize?response_type=code&client_id={{CLIENT_ID}}&redirect_uri={{REDIRECT_URI}}&scope={{SCOPE}}&state={{STATE}}&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+### Step 3: Login existing user (alternative to register)
+POST {{BASE_URL}}/api/auth/login
+Content-Type: application/json
 X-Session-Id: {{SESSION_ID}}
 X-Transaction-Id: {{TX_ID}}
 
-### Step 3: Exchange code for tokens (extract code from redirect above)
+{
+  "username": "alice123",
+  "password": "P@ssw0rd!"
+}
+
+### Step 4: Authorize again (now returns code in JSON)
+# @name authorize
+GET {{BASE_URL}}/oauth/authorize?response_type=code&client_id={{CLIENT_ID}}&scope={{SCOPE}}&code_challenge={{CODE_CHALLENGE}}&code_challenge_method=S256
+X-Session-Id: {{SESSION_ID}}
+X-Transaction-Id: {{TX_ID}}
+
+### Step 5: Exchange code for tokens
+# @name getTokens
 POST {{BASE_URL}}/oauth/token
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=authorization_code
-&code=PASTE_CODE_HERE
-&redirect_uri={{REDIRECT_URI}}
-&client_id={{CLIENT_ID}}
-&client_secret={{CLIENT_SECRET}}
-&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+grant_type=authorization_code&code={{authorize.response.body.code}}&code_verifier={{CODE_VERIFIER}}&client_id={{CLIENT_ID}}&client_secret={{CLIENT_SECRET}}
 
-### Step 4: Refresh token
+### Step 6: UserInfo
+GET {{BASE_URL}}/userinfo
+Authorization: Bearer {{getTokens.response.body.access_token}}
+
+### Step 7: Refresh token rotation
+# @name refreshTokens
 POST {{BASE_URL}}/oauth/token
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=refresh_token
-&refresh_token=PASTE_REFRESH_TOKEN_HERE
-&client_id={{CLIENT_ID}}
-&client_secret={{CLIENT_SECRET}}
+grant_type=refresh_token&refresh_token={{getTokens.response.body.refresh_token}}&client_id={{CLIENT_ID}}&client_secret={{CLIENT_SECRET}}
 
-### Token Exchange (minimal)
+### Step 8: Token Exchange (JWS -> JWS)
 POST {{BASE_URL}}/oauth/token
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=urn:ietf:params:oauth:grant-type:token-exchange
-&subject_token=PASTE_ACCESS_TOKEN_HERE
-&subject_token_type=urn:ietf:params:oauth:token-type:access_token
-&client_id={{CLIENT_ID}}
-&client_secret={{CLIENT_SECRET}}
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange&subject_token={{getTokens.response.body.access_token}}&subject_token_type=urn:ietf:params:oauth:token-type:access_token&client_id={{CLIENT_ID}}&client_secret={{CLIENT_SECRET}}
+
+### Step 9: Token Exchange (JWS -> JWE)
+POST {{BASE_URL}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange&subject_token={{getTokens.response.body.access_token}}&subject_token_type=urn:ietf:params:oauth:token-type:access_token&is_encrypted_jwe=true&client_id={{CLIENT_ID}}&client_secret={{CLIENT_SECRET}}

@@ -1,8 +1,8 @@
 import { Db, ObjectId, WithId } from 'mongodb';
 
-export type FlowStatus = 'pending' | 'authenticated' | 'completed';
+export type AuthSessionStatus = 'pending' | 'authenticated' | 'completed';
 
-export interface AuthFlow {
+export interface AuthenticationSession {
   _id?: ObjectId;
   session_id: string; // X-Session-Id
   transaction_id: string; // X-Transaction-Id (must match authorize)
@@ -14,20 +14,20 @@ export interface AuthFlow {
   nonce?: string;
   authenticated: boolean;
   user_id?: ObjectId;
-  status: FlowStatus;
+  status: AuthSessionStatus;
   created_at: Date;
   last_updated_at: Date;
   expires_at: Date; // TTL
 }
 
-export class AuthFlowRepo {
+export class AuthenticationSessionRepo {
   constructor(private db: Db) {}
 
   col() {
-    return this.db.collection<AuthFlow>('auth_flows');
+    return this.db.collection<AuthenticationSession>('authentication_sessions');
   }
 
-  async upsertPending(flow: Omit<AuthFlow, '_id' | 'authenticated' | 'status' | 'created_at' | 'last_updated_at'>) {
+  async upsertPending(flow: Omit<AuthenticationSession, '_id' | 'authenticated' | 'status' | 'created_at' | 'last_updated_at'>) {
     const now = new Date();
     const existing = await this.col().findOne({ session_id: flow.session_id });
     if (!existing) {
@@ -45,7 +45,7 @@ export class AuthFlowRepo {
       throw new Error('invalid_transaction');
     }
     if (existing.status === 'completed') {
-      throw new Error('flow_completed');
+      throw new Error('session_completed');
     }
     // Update last seen parameters (optional)
     await this.col().updateOne(
@@ -54,11 +54,11 @@ export class AuthFlowRepo {
     );
   }
 
-  async requireForHeaders(sessionId: string, transactionId: string): Promise<WithId<AuthFlow>> {
+  async requireForHeaders(sessionId: string, transactionId: string): Promise<WithId<AuthenticationSession>> {
     const flow = await this.col().findOne({ session_id: sessionId });
-    if (!flow) throw new Error('flow_not_found');
+    if (!flow) throw new Error('session_not_found');
     if (flow.transaction_id !== transactionId) throw new Error('invalid_transaction');
-    return flow as WithId<AuthFlow>;
+    return flow as WithId<AuthenticationSession>;
   }
 
   async markAuthenticated(sessionId: string, transactionId: string, userId: ObjectId) {
@@ -68,8 +68,8 @@ export class AuthFlowRepo {
       { $set: { authenticated: true, user_id: userId, status: 'authenticated', last_updated_at: now } },
       { returnDocument: 'after' }
     );
-    // const value = (ret as unknown as { value: AuthFlow | null }).value;
-    if (!value) throw new Error('invalid_flow_state');
+    // const value = (ret as unknown as { value: AuthenticationSession | null }).value;
+    if (!value) throw new Error('invalid_session_state');
     return value;
   }
 
@@ -80,8 +80,8 @@ export class AuthFlowRepo {
       { $set: { status: 'completed', last_updated_at: now } },
       { returnDocument: 'after' }
     );
-    // const value = (ret as unknown as { value: AuthFlow | null }).value;
-    if (!value) throw new Error('invalid_flow_state');
+    // const value = (ret as unknown as { value: AuthenticationSession | null }).value;
+    if (!value) throw new Error('invalid_session_state');
     return value;
   }
 }

@@ -1,16 +1,16 @@
 import { Router, Request, Response } from 'express';
 import { getDb } from '../utils/db.js';
-import { AuthFlowRepo } from '../repos/authFlowRepo.js';
-import { ClientsRepo } from '../repos/clientsRepo.js';
-import { CodeRepo } from '../repos/codeRepo.js';
-import { UsersRepo } from '../repos/usersRepo.js';
+import { AuthenticationSessionRepo } from '../repositories/authenticationSessionRepo.js';
+import { ClientsRepo } from '../repositories/clientsRepo.js';
+import { CodeRepo } from '../repositories/codeRepo.js';
+import { UsersRepo } from '../repositories/usersRepo.js';
 import { base64urlRandom, nowPlusSeconds, uuidv4 } from '../utils/ids.js';
 import { config } from '../config/env.js';
 import { signJwt, verifyJwt, decryptJwe, encryptJwe } from '../utils/jwt.js';
 import { shouldIssueIdToken, shouldIssueRefreshToken, buildIdTokenPayload } from '../utils/oidc.js';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
-import { RefreshTokenRepo } from '../repos/refreshTokenRepo.js';
+import { RefreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { ObjectId } from 'mongodb';
 
 function sha256Base64url(input: string): string {
@@ -134,7 +134,7 @@ export function oauthRouter() {
     // Authorization endpoint
     r.get('/oauth/authorize', async (req: Request, res: Response) => {
         const db = getDb();
-        const flows = new AuthFlowRepo(db);
+        const flows = new AuthenticationSessionRepo(db);
         const clients = new ClientsRepo(db);
 
         const {
@@ -369,7 +369,7 @@ export function oauthRouter() {
     // POST /oauth/authorize: multi-step inline login/register
     r.post('/oauth/authorize', async (req: Request, res: Response) => {
         const db = getDb();
-        const flows = new AuthFlowRepo(db);
+        const flows = new AuthenticationSessionRepo(db);
         const users = new UsersRepo(db);
         const clients = new ClientsRepo(db);
 
@@ -584,7 +584,7 @@ export function oauthRouter() {
     // POST /oauth/authorize/continue: external login UI posts back here
     r.post('/oauth/authorize/continue', async (req: Request, res: Response) => {
         const db = getDb();
-        const flows = new AuthFlowRepo(db);
+        const flows = new AuthenticationSessionRepo(db);
         const users = new UsersRepo(db);
         const clients = new ClientsRepo(db);
 

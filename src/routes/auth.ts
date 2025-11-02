@@ -1,8 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { requireCorrelationHeaders } from '../middleware/correlation.js';
 import { getDb } from '../utils/db.js';
-import { AuthFlowRepo } from '../repos/authFlowRepo.js';
-import { UsersRepo } from '../repos/usersRepo.js';
+import { AuthenticationSessionRepo } from '../repositories/authenticationSessionRepo.js';
+import { UsersRepo } from '../repositories/usersRepo.js';
 import bcrypt from 'bcrypt';
 import { ObjectId } from 'mongodb';
 
@@ -14,7 +14,7 @@ export function authRouter() {
     if (!username || !email || !password) return res.status(400).json({ error: 'invalid_request' });
 
     const db = getDb();
-    const flows = new AuthFlowRepo(db);
+    const flows = new AuthenticationSessionRepo(db);
     const users = new UsersRepo(db);
     const { sessionId, transactionId } = req.correlation!;
 
@@ -35,7 +35,7 @@ export function authRouter() {
     if (!username || !password) return res.status(400).json({ error: 'invalid_request' });
 
     const db = getDb();
-    const flows = new AuthFlowRepo(db);
+    const flows = new AuthenticationSessionRepo(db);
     const users = new UsersRepo(db);
     const { sessionId, transactionId } = req.correlation!;
 
