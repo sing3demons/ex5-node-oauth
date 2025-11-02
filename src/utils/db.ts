@@ -35,13 +35,23 @@ async function ensureIndexes(db: Db) {
   // refresh_tokens
   await db.collection('refresh_tokens').createIndex({ token_hash: 1 }, { unique: true });
   await db.collection('refresh_tokens').createIndex({ jti: 1 }, { unique: true });
+  await db.collection('refresh_tokens').createIndex({ user_id: 1, client_id: 1 });
   await db
     .collection('refresh_tokens')
     .createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
 
-  // auth_flows (ephemeral correlation state)
-  await db.collection('auth_flows').createIndex({ session_id: 1 }, { unique: true });
+  // authentication_sessions (ephemeral correlation state)
+  await db.collection('authentication_sessions').createIndex({ session_id: 1 }, { unique: true });
+  await db.collection('authentication_sessions').createIndex({ session_id: 1, transaction_id: 1 });
   await db
-    .collection('auth_flows')
+    .collection('authentication_sessions')
     .createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
+
+  // Backward-compatibility: create TTL on legacy collection if present
+  try {
+    await db.collection('auth_flows').createIndex({ session_id: 1 }, { unique: true });
+    await db.collection('auth_flows').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
+  } catch {
+    // ignore if collection doesn't exist
+  }
 }
