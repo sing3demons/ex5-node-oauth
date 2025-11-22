@@ -12,6 +12,9 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { RefreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { ObjectId } from 'mongodb';
+import { LogAction } from '../utils/structuredLogger.js';
+import z from 'zod';
+import { validate } from '../utils/validate.js';
 
 function sha256Base64url(input: string): string {
     const hash = crypto.createHash('sha256').update(input).digest('base64');
@@ -128,14 +131,55 @@ function htmlPage(title: string, body: string) {
 </html>`;
 }
 
+
+const schemaQueryParamsAuthorize = z.object({
+    response_type: z.string(),
+    client_id: z.string(),
+    redirect_uri: z.string().optional(),
+    scope: z.string().min(2).max(100).optional(),
+    state: z.string().optional(),
+    code_challenge: z.string().optional(),
+    code_challenge_method: z.enum(['plain', 'S256']).optional(),
+    nonce: z.string().optional(),
+    response_mode: z.enum(['query', 'fragment']).optional()
+})
+
 export function oauthRouter() {
     const r = Router();
 
     // Authorization endpoint
     r.get('/oauth/authorize', async (req: Request, res: Response) => {
+        const sessionId = req.header('x-session-id') || req.query.x_session_id as string;
+        const transactionId = req.header('x-transaction-id') || req.query.x_transaction_id as string;
+        const sid = uuidv4();
+        const tid = uuidv4();
+        const logger = req.logger.setContext({
+            sessionId: sessionId || sid,
+            transactionId: transactionId || tid
+        })
+        logger.info(LogAction.INBOUND(`${req.method} ${req.url} received`), {
+            headers: req.headers,
+            query: req.query,
+            method: req.method,
+            url: req.url
+        })
         const db = getDb();
-        const flows = new AuthenticationSessionRepo(db);
+        const flows = new AuthenticationSessionRepo(db, logger);
         const clients = new ClientsRepo(db);
+        const result = validate(schemaQueryParamsAuthorize, req.query);
+
+        if (!result.success) {
+            res.status(400).json({ error: 'invalid_request' });
+            logger.info(LogAction.OUTBOUND(`${req.method} ${req.url} validation failed`), {
+                status: res.statusCode,
+                headers: res.getHeaders(),
+                body: {
+                    error: 'invalid_request',
+                    details: result.desc
+                }
+            });
+            return
+        }
 
         const {
             response_type,
@@ -147,16 +191,40 @@ export function oauthRouter() {
             code_challenge_method,
             nonce,
             response_mode,
-            x_session_id,
-            x_transaction_id
-        } = req.query as Record<string, string>;
+        } = result.data;
+
 
         if (response_type !== 'code') {
-            return res.status(400).json({ error: 'unsupported_response_type' });
+            res.status(400).json({ error: 'unsupported_response_type' });
+            logger.info(LogAction.OUTBOUND(`${req.method} ${req.url}`), {
+                status: res.statusCode,
+                headers: res.getHeaders(),
+                body: {
+                    error: 'unsupported_response_type',
+                }
+            });
+            return
         }
 
+
+        // Log the successful validation
+        logger.debug(LogAction.DB_REQUEST("->", "read"), `db.clients.findOne({ client_id: ${client_id}, status: 'active' })`)
         const client = await clients.findActiveById(client_id);
-        if (!client) return res.status(400).json({ error: 'invalid_client' });
+        logger.debug(LogAction.DB_REQUEST("<-", "read"), {
+            result: client || null
+        })
+
+        if (!client) {
+            res.status(400).json({ error: 'invalid_client' });
+            logger.info(LogAction.OUTBOUND(`${req.method} ${req.url}`), {
+                status: res.statusCode,
+                headers: res.getHeaders(),
+                body: {
+                    error: 'invalid_client',
+                }
+            });
+            return
+        }
 
         // Determine client auth method once for this request
         const authMethod = client.auth_method || 'api';
@@ -166,40 +234,81 @@ export function oauthRouter() {
         // - โหมด redirect: ต้องส่ง redirect_uri และต้องอยู่ในรายการที่ลงทะเบียน
         if (!redirect_uri) {
             if (authMethod === 'redirect') {
-                return res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri required for redirect auth_method' });
+                res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri required for redirect auth_method' });
+                logger.info(LogAction.OUTBOUND(`${req.method} ${req.url}`), {
+                    status: res.statusCode,
+                    headers: res.getHeaders(),
+                    body: {
+                        error: 'invalid_request',
+                        error_description: 'redirect_uri required for redirect auth_method'
+                    }
+                });
+                return
             }
         } else if (!client.redirect_uris.includes(redirect_uri)) {
-            return res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri not registered' });
+            res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri not registered' });
+            logger.info(LogAction.OUTBOUND(`${req.method} ${req.url}`), {
+                status: res.statusCode,
+                headers: res.getHeaders(),
+                body: {
+                    error: 'invalid_request',
+                    error_description: 'redirect_uri not registered'
+                }
+            });
+            return
         }
 
         // Scope
         const scope = (scopeStr || '').split(' ').filter(Boolean);
         const unsupported = scope.filter(s => !config.oidc.supportedScopes.includes(s));
-        if (unsupported.length) return res.status(400).json({ error: 'invalid_scope' });
+        if (unsupported.length) {
+            res.status(400).json({ error: 'invalid_scope' });
+            logger.info(LogAction.OUTBOUND(`${req.method} ${req.url}`), {
+                status: res.statusCode,
+                headers: res.getHeaders(),
+                body: {
+                    error: 'invalid_scope',
+                }
+            });
+            return
+        }
 
         // PKCE requirements
         const requirePkce = config.oidc.requirePkce || client.require_pkce;
         if (requirePkce && !code_challenge) {
-            return res.status(400).json({ error: 'invalid_request', error_description: 'PKCE code_challenge required' });
+            res.status(400).json({ error: 'invalid_request', error_description: 'PKCE code_challenge required' });
+            logger.info(LogAction.OUTBOUND(`${req.method} ${req.url}`), {
+                status: res.statusCode,
+                headers: res.getHeaders(),
+                body: {
+                    error: 'invalid_request',
+                    error_description: 'PKCE code_challenge required'
+                }
+            });
+            return
         }
 
-        // Correlation: try headers first, then query params; else decide based on client auth_method
-        const headerSession = req.header('x-session-id');
-        const headerTxn = req.header('x-transaction-id');
-        const sessionId = headerSession || x_session_id;
-        const transactionId = headerTxn || x_transaction_id;
+
 
         if (!sessionId || !transactionId) {
             // Check client auth_method to decide response type
 
             if (authMethod === 'api') {
                 // API-only: require headers/query params
-                return res.status(400).json({ error: 'invalid_request', error_description: 'Missing correlation identifiers' });
+                res.status(400).json({ error: 'invalid_request', error_description: 'Missing correlation identifiers' });
+                logger.info(LogAction.OUTBOUND(`${req.method} ${req.url}`), {
+                    status: res.statusCode,
+                    headers: res.getHeaders(),
+                    body: {
+                        error: 'invalid_request',
+                        error_description: 'Missing correlation identifiers'
+                    }
+                });
+                return
             }
 
             // HTML or redirect: bootstrap a new flow
-            const sid = uuidv4();
-            const tid = uuidv4();
+
             await flows.upsertPending({
                 session_id: sid,
                 transaction_id: tid,
@@ -248,7 +357,8 @@ export function oauthRouter() {
             url.searchParams.set('continue', continueUrl);
             url.searchParams.set('response_type', response_type);
             url.searchParams.set('client_id', client_id);
-            url.searchParams.set('redirect_uri', redirect_uri);
+            if (redirect_uri) url.searchParams.set('redirect_uri', redirect_uri);
+
             if (scopeStr) url.searchParams.set('scope', scopeStr);
             if (response_mode) url.searchParams.set('response_mode', response_mode);
             if (state) url.searchParams.set('state', state);
@@ -315,7 +425,7 @@ export function oauthRouter() {
             code,
             client_id,
             user_id: flow.user_id as ObjectId,
-            redirect_uri,
+            redirect_uri: redirect_uri || "",
             scope,
             code_challenge: requirePkce ? code_challenge : undefined,
             code_challenge_method: requirePkce ? (code_challenge_method as any) || 'S256' : undefined,
@@ -344,20 +454,20 @@ export function oauthRouter() {
             return res.redirect(url.toString());
         }
 
-        if (mode === 'form_post') {
-            const formHtml = `<!doctype html>
-<html>
-<head><title>Submit</title></head>
-<body onload="document.forms[0].submit()">
-  <form method="post" action="${redirect_uri}">
-    <input type="hidden" name="code" value="${authCode.code}">
-    ${state ? `<input type="hidden" name="state" value="${state}">` : ''}
-    <noscript><button type="submit">Continue</button></noscript>
-  </form>
-</body>
-</html>`;
-            return res.send(formHtml);
-        }
+//         if (mode === 'form_post') {
+//             const formHtml = `<!doctype html>
+// <html>
+// <head><title>Submit</title></head>
+// <body onload="document.forms[0].submit()">
+//   <form method="post" action="${redirect_uri}">
+//     <input type="hidden" name="code" value="${authCode.code}">
+//     ${state ? `<input type="hidden" name="state" value="${state}">` : ''}
+//     <noscript><button type="submit">Continue</button></noscript>
+//   </form>
+// </body>
+// </html>`;
+//             return res.send(formHtml);
+//         }
 
         // Default: query mode
         const url = new URL(redirect_uri);
@@ -369,7 +479,7 @@ export function oauthRouter() {
     // POST /oauth/authorize: multi-step inline login/register
     r.post('/oauth/authorize', async (req: Request, res: Response) => {
         const db = getDb();
-        const flows = new AuthenticationSessionRepo(db);
+        const flows = new AuthenticationSessionRepo(db, req.logger);
         const users = new UsersRepo(db);
         const clients = new ClientsRepo(db);
 
@@ -584,7 +694,7 @@ export function oauthRouter() {
     // POST /oauth/authorize/continue: external login UI posts back here
     r.post('/oauth/authorize/continue', async (req: Request, res: Response) => {
         const db = getDb();
-        const flows = new AuthenticationSessionRepo(db);
+        const flows = new AuthenticationSessionRepo(db, req.logger);
         const users = new UsersRepo(db);
         const clients = new ClientsRepo(db);
 

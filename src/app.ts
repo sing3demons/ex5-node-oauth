@@ -6,6 +6,8 @@ import { connectDb } from './utils/db.js';
 import { oidcRouter } from './routes/oidc.js';
 import { oauthRouter } from './routes/oauth.js';
 import { authRouter } from './routes/auth.js';
+import Logger from './logger/logger.js';
+import { LogDestination } from './utils/structuredLogger.js';
 
 export async function createApp() {
   await connectDb();
@@ -24,6 +26,24 @@ export async function createApp() {
   );
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
+  // add custom log
+  app.use((req, res, next) => {
+
+    req.logger = new Logger("oauth2-oidc-server", {}, {
+      destination: LogDestination.both,
+  
+      separateFiles: true,
+      summaryDirname: 'logs/summary',
+      summaryFilename: 'summary-%DATE%',
+      summaryDatePattern: 'HH-mm-ss',
+      summaryExtension: '.log',
+      detailDirname: 'logs/detail',
+      detailFilename: 'detail-%DATE%',
+      detailDatePattern: 'HH-mm-ss',      // จะใช้ HH/mm/ss ก็ได้
+      detailExtension: '.log',
+    });
+    next();
+  });
 
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 

@@ -48,9 +48,40 @@ interface MaskingRule {
 }
 
 interface ActionInfo {
-  action: DetailAction;
+  action: string;
   actionDescription: string;
   subAction?: string;
+}
+export class LogAction{
+    static INBOUND(desc :string, subAction?: string): ActionInfo {
+        return {
+            action: 'inbound',
+            actionDescription: desc,
+            subAction: subAction
+        };
+    }
+    static OUTBOUND(desc :string, subAction?: string): ActionInfo {
+        return {
+            action: 'outbound',
+            actionDescription: desc,
+            subAction: subAction
+        };
+    }
+
+    static DB_REQUEST(desc :string, subAction?: string): ActionInfo {
+        return {
+            action: 'db.request',
+            actionDescription: desc,
+            subAction: subAction
+        };
+    }
+    static DB_RESPONSE(desc :string, subAction?: string): ActionInfo {
+        return {
+            action: 'db.response',
+            actionDescription: desc,
+            subAction: subAction
+        };
+    }
 }
 
 interface LogContext {
@@ -78,10 +109,10 @@ interface ILogger {
   setDependencyMetadata(metadata: DependencyMetadata): this;
 
   // Detail logs
-  info(actionInfo: ActionInfo, data: Record<string, unknown>, maskingRules?: MaskingRule[]): this;
-  debug(actionInfo: ActionInfo, data: Record<string, unknown>, maskingRules?: MaskingRule[]): this;
-  warn(actionInfo: ActionInfo, data: Record<string, unknown>, maskingRules?: MaskingRule[]): this;
-  error(actionInfo: ActionInfo, data: Record<string, unknown>, maskingRules?: MaskingRule[]): this;
+  info(actionInfo: ActionInfo, data: any, maskingRules?: MaskingRule[]): this;
+  debug(actionInfo: ActionInfo, data: any, maskingRules?: MaskingRule[]): this;
+  warn(actionInfo: ActionInfo, data: any, maskingRules?: MaskingRule[]): this;
+  error(actionInfo: ActionInfo, data: any, maskingRules?: MaskingRule[]): this;
 
   // Summary log (one per transaction)
   summary(status: number | string, result: 'success' | 'error', durMs?: number, reason?: string): this;
@@ -129,8 +160,13 @@ class StructuredLogger implements ILogger {
     };
 
     // Validate separate files configuration
-    if (this.config.separateFiles && (!this.config.detailFilePath || !this.config.summaryFilePath)) {
-      throw new Error('detailFilePath and summaryFilePath are required when separateFiles is true');
+    if (this.config.separateFiles) {
+      const hasDetailTarget = !!this.config.detailFilePath || !!(this.config.detailDirname && this.config.detailFilename);
+      const hasSummaryTarget = !!this.config.summaryFilePath || !!(this.config.summaryDirname && this.config.summaryFilename);
+      if (!hasDetailTarget || !hasSummaryTarget) {
+        // Keep error message backward compatible with existing tests
+        throw new Error('detailFilePath and summaryFilePath are required when separateFiles is true');
+      }
     }
 
     // Setup file paths - backward compatibility
@@ -478,7 +514,7 @@ class StructuredLogger implements ILogger {
   /**
    * Build message from data with masking applied
    */
-  private buildMessage(data: Record<string, unknown>, maskingRules?: MaskingRule[]): string {
+  private buildMessage(data: any, maskingRules?: MaskingRule[]): string {
     // Deep clone data to avoid mutation
     const clonedData = this.deepClone(data);
 
@@ -888,5 +924,5 @@ class StructuredLogger implements ILogger {
 }
 
 export { StructuredLogger, MaskingType, LogDestination };
-export type { LoggerConfig, ILogger };
+export type { LoggerConfig, ILogger, LogContext, DependencyMetadata, ActionInfo, MaskingRule };
 export default StructuredLogger;
