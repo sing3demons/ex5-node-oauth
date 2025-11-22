@@ -232,3 +232,4 @@ Notes:
   - `openid`: returns only `sub`
   - `profile`: adds `preferred_username`, `updated_at`
   - `email`: adds `email`, `email_verified`
+# ex5-node-oauth
